@@ -1,0 +1,58 @@
+I'm building a Presentation System using Next.js and TypeScript, with PostgreSQL as the database and local file storage instead of AWS S3. I'll handle the database manually using the `pg` library (node-postgres) for raw SQL queries, without Prisma. I'll create the PostgreSQL database manually in pgAdmin and run the schema SQL there. The system manages sales presentations across multiple departments, with role-based access control (RBAC) and the following user roles per department: Salesperson, Sub-Admin (Regional Heads), Admin (Top Management), and Super Admin (Service Providers - me). Below are the details:
+
+### Database Schema (PostgreSQL)
+- **departments**: (department_id SERIAL PRIMARY KEY, department_name VARCHAR(100) UNIQUE NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)
+- **regions**: (region_id SERIAL PRIMARY KEY, region_name VARCHAR(100) NOT NULL, department_id INT NOT NULL REFERENCES departments(department_id), created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, CONSTRAINT unique_region_per_dept UNIQUE (region_name, department_id))
+- **users**: (user_id SERIAL PRIMARY KEY, username VARCHAR(50) UNIQUE NOT NULL, password VARCHAR(255) NOT NULL, role VARCHAR(20) CHECK (role IN ('salesperson', 'sub_admin', 'admin', 'super_admin')) NOT NULL, email VARCHAR(100) UNIQUE NOT NULL, department_id INT REFERENCES departments(department_id) DEFAULT NULL, region_id INT REFERENCES regions(region_id) DEFAULT NULL, is_active BOOLEAN DEFAULT TRUE, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)
+- **presentations**: (presentation_id SERIAL PRIMARY KEY, salesperson_id INT NOT NULL REFERENCES users(user_id), file_name VARCHAR(255) NOT NULL, file_path VARCHAR(255) NOT NULL, expected_delivery_date TIMESTAMP NOT NULL, voice_note_path VARCHAR(255) DEFAULT NULL, upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, uploaded_by INT NOT NULL REFERENCES users(user_id), type VARCHAR(10) CHECK (type IN ('original', 'revised')) NOT NULL, original_presentation_id INT REFERENCES presentations(presentation_id) DEFAULT NULL)
+
+### Key Features
+1. **Salesperson:**
+   - Logs in and uploads PPT/PDF presentations with an expected delivery date and an optional voice note (e.g., MP3).
+   - Views only their own original and revised presentations.
+2. **Super Admin (Me):**
+   - Downloads Salesperson presentations, sees expected delivery dates, and listens to voice notes.
+   - Uploads revised presentations.
+   - Has full access to all presentations and user management (create/edit users, departments, regions).
+3. **Sub-Admin:**
+   - Views presentations within their department and region.
+4. **Admin:**
+   - Views all presentations across all departments and regions.
+
+### File Storage
+- Use the local file system instead of AWS S3.
+- Store files in the Next.js project directory:
+  - PPT/PDF files: `public/uploads/original/` for original, `public/uploads/revised/` for revised.
+  - Voice notes: `public/voice_notes/`.
+- `file_path` and `voice_note_path` in the `presentations` table will store relative paths (e.g., `/uploads/original/pitch1.ppt`, `/voice_notes/note1.mp3`).
+
+### Environment Variables
+- Use a `.env` file to store PostgreSQL credentials, which will be loaded into the `pg` client. Example `.env`:
+
+### Requirements
+- Use Next.js with TypeScript for the frontend and backend (API routes).
+- Use the `pg` library (node-postgres) for manual PostgreSQL queries, configured with credentials from `.env`.
+- Implement RBAC in API routes to filter data by role, department, and region using raw SQL.
+- Provide a basic folder structure and example API routes for:
+- Uploading presentations (PPT/PDF + voice note) with expected delivery date, saving files locally.
+- Fetching presentations based on user role with SQL queries.
+- Include authentication (e.g., NextAuth.js with a custom credentials provider using `pg`) and a simple dashboard layout.
+- Use the `fs/promises` module to handle file writes to the local directories.
+- Assume the database (`presentation_system`) and schema will be created manually in pgAdmin by running the provided SQL.
+
+### Task
+Generate the following:
+1. A Next.js project folder structure, including a `.env` file with placeholder PostgreSQL credentials.
+2. Example API routes:
+ - `/api/auth/[...nextauth].ts` for login using NextAuth.js with custom credentials and `pg`.
+ - `/api/upload.ts` for uploading files to local directories and inserting into PostgreSQL with `pg`.
+ - `/api/presentations.ts` for fetching presentations with raw SQL and RBAC.
+3. A basic Salesperson dashboard component (`pages/salesperson.tsx`).
+4. A database utility file (`lib/db.ts`) to configure the `pg` client using `.env` credentials.
+5. Instructions for setting up and running the project, including:
+ - Installing dependencies.
+ - Creating the database in pgAdmin and running the schema SQL.
+ - Setting up the `.env` file with PostgreSQL credentials.
+ - Starting the Next.js app.
+
+Please provide the code and explanations tailored to this setup, ensuring files are saved locally in the specified directories and database interactions use `pg` with `.env` credentials.
