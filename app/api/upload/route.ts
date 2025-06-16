@@ -68,8 +68,9 @@ export async function POST(req: Request) {
         voice_note_path,
         upload_date,
         uploaded_by,
-        type
-      ) VALUES ($1, $2, $3, $4, $5, NOW(), $6, 'original')`,
+        type,
+        status
+      ) VALUES ($1, $2, $3, $4, $5, NOW(), $6, 'original', 'pending admin approval')`,
       [
         session.user.id,
         presentation.name,

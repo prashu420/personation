@@ -18,42 +18,89 @@ export async function GET() {
     const sql = `
       SELECT 
         p.presentation_id as id,
-        p.file_name,
-        p.file_path,
+        p.presentation_id,
+        p.source_file_name,
+        p.source_file_path,
+        p.source_upload_date,
+        p.delivered_file_name,
+        p.delivered_file_path,
+        p.delivered_upload_date,
         p.expected_delivery_date,
+        p.timezone,
+        p.end_client,
         p.voice_note_path,
-        p.upload_date,
-        p.type,
-        u.username as "salesperson.username",
-        u.email as "salesperson.email",
-        d.department_name as "salesperson.department"
+        p.status,
+        p.notes,
+        source_u.user_id as source_user_id,
+        source_u.username as source_username,
+        delivered_u.user_id as delivered_user_id,
+        delivered_u.username as delivered_username,
+        u.username,
+        u.email,
+        u.role,
+        d.department_name,
+        r.region_name
       FROM presentations p
       JOIN users u ON p.salesperson_id = u.user_id
+      JOIN users source_u ON p.source_uploaded_by = source_u.user_id
+      LEFT JOIN users delivered_u ON p.delivered_by = delivered_u.user_id
       LEFT JOIN departments d ON u.department_id = d.department_id
+      LEFT JOIN regions r ON u.region_id = r.region_id
       WHERE u.is_active = true
-      ORDER BY 
-        CASE 
-          WHEN p.type = 'original' THEN p.expected_delivery_date 
-          ELSE p.upload_date 
-        END DESC
+      ORDER BY p.expected_delivery_date DESC
     `;
 
     const result = await query(sql);
 
-    // Transform the flat result into nested objects
+    // Fetch all comments for these presentations
+    const ids = result.rows.map(row => row.id);
+    let commentsMap: Record<number, any[]> = {};
+    if (ids.length > 0) {
+      const commentsResult = await query(
+        `SELECT pc.comment_id, pc.presentation_id, pc.user_id, u.username, pc.comment_text, pc.created_at
+         FROM presentation_comments pc
+         JOIN users u ON pc.user_id = u.user_id
+         WHERE pc.presentation_id = ANY($1::int[]) ORDER BY pc.created_at ASC`,
+        [ids]
+      );
+      commentsMap = commentsResult.rows.reduce((acc, c) => {
+        if (!acc[c.presentation_id]) acc[c.presentation_id] = [];
+        acc[c.presentation_id].push(c);
+        return acc;
+      }, {} as Record<number, any[]>);
+    }
+
+    // Transform the flat result into nested objects and attach comments
     const presentations = result.rows.map(row => ({
       id: row.id,
-      file_name: row.file_name,
-      file_path: row.file_path,
+      presentation_id: row.presentation_id,
+      source_file_name: row.source_file_name,
+      source_file_path: row.source_file_path,
+      source_upload_date: row.source_upload_date,
+      source_uploaded_by: {
+        user_id: row.source_user_id,
+        username: row.source_username
+      },
+      delivered_file_name: row.delivered_file_name,
+      delivered_file_path: row.delivered_file_path,
+      delivered_upload_date: row.delivered_upload_date,
+      delivered_by: row.delivered_user_id ? {
+        user_id: row.delivered_user_id,
+        username: row.delivered_username
+      } : null,
       expected_delivery_date: row.expected_delivery_date,
+      timezone: row.timezone,
+      end_client: row.end_client,
       voice_note_path: row.voice_note_path,
-      upload_date: row.upload_date,
-      type: row.type,
+      status: row.status,
+      notes: row.notes,
       salesperson: {
-        username: row["salesperson.username"],
-        email: row["salesperson.email"],
-        department: row["salesperson.department"]
-      }
+        username: row.username,
+        email: row.email,
+        department: row.department_name,
+        region: row.region_name
+      },
+      comments: commentsMap[row.id] || []
     }));
 
     return NextResponse.json(presentations);
@@ -64,4 +111,4 @@ export async function GET() {
       { status: 500 }
     );
   }
-} 
+}

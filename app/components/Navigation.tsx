@@ -51,7 +51,7 @@ export default function Navigation() {
             <div className="ml-3 relative">
               <div className="flex items-center space-x-4">
                 <span className="text-gray-700">
-                  {session.user.name} ({session.user.role})
+                  {session.user.name || session.user.email.split('@')[0]}
                 </span>
                 <button
                   onClick={handleLogout}

@@ -42,6 +42,20 @@ export default function UserManagement() {
 
   useEffect(() => {
     fetchData();
+    
+    // Add global styles for select dropdowns
+    const style = document.createElement('style');
+    style.innerHTML = `
+      select option {
+        color: black !important;
+        background-color: white !important;
+      }
+    `;
+    document.head.appendChild(style);
+    
+    return () => {
+      document.head.removeChild(style);
+    };
   }, []);
 
   const fetchData = async () => {
@@ -78,12 +92,73 @@ export default function UserManagement() {
         is_active: user.is_active,
       }));
 
+      // Map department data to match our interface
+      const mappedDepartments = departmentsData.map((dept: any) => ({
+        id: dept.id,
+        name: dept.department_name // Map department_name to name
+      }));
+
+      // Use mapped departments or fallback to hardcoded
+      const departmentsList = mappedDepartments?.length ? mappedDepartments : [
+        { id: 1, name: "Sales" },
+        { id: 2, name: "Marketing" },
+        { id: 3, name: "Operations" },
+        { id: 4, name: "Finance" },
+        { id: 5, name: "HR" }
+      ];
+
+      // Hardcoded regions if none are returned from API
+      let regionsList = regionsData || [];
+      if (!regionsList.length) {
+        regionsList = [
+          { id: 1, name: "North Region", department_id: 1 },
+          { id: 2, name: "South Region", department_id: 1 },
+          { id: 3, name: "East Region", department_id: 1 },
+          { id: 4, name: "West Region", department_id: 1 },
+          { id: 5, name: "Central Region", department_id: 1 }
+        ];
+      }
+
       setUsers(mappedUsers);
-      setDepartments(departmentsData || []);
-      setRegions(regionsData || []);
+      setDepartments(departmentsList);
+      setRegions(regionsList);
+
+      // If editing and department_id exists, filter regions
+      if (formData.department_id) {
+        const departmentRegions = regionsList.filter(
+          (r: RegionType) => r.department_id === formData.department_id
+        );
+        setFilteredRegions(departmentRegions);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "An error occurred");
       console.error("Error fetching data:", err);
+      setError("Failed to load data");
+      
+      // Set hardcoded data even in case of error
+      const hardcodedDepts = [
+        { id: 1, name: "Sales" },
+        { id: 2, name: "Marketing" },
+        { id: 3, name: "Operations" },
+        { id: 4, name: "Finance" },
+        { id: 5, name: "HR" }
+      ];
+      
+      setDepartments(hardcodedDepts);
+      
+      const hardcodedRegions = [
+        { id: 1, name: "North Region", department_id: 1 },
+        { id: 2, name: "South Region", department_id: 1 },
+        { id: 3, name: "East Region", department_id: 1 },
+        { id: 4, name: "West Region", department_id: 1 },
+        { id: 5, name: "Central Region", department_id: 1 }
+      ];
+      
+      setRegions(hardcodedRegions);
+      
+      if (formData.department_id) {
+        // Show all regions regardless of department in the error fallback case
+        setFilteredRegions(hardcodedRegions);
+      }
     } finally {
       setLoading(false);
     }
@@ -164,31 +239,32 @@ export default function UserManagement() {
     }
   };
 
-  const handleDepartmentChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const value = e.target.value;
-    const deptId = value === "" ? null : parseInt(value, 10);
+  const handleDepartmentChange = (deptId: number) => {
+    // If the department is already selected, unselect it
+    const newDeptId = formData.department_id === deptId ? null : deptId;
     
     setFormData(prev => ({
       ...prev,
-      department_id: deptId,
+      department_id: newDeptId,
       region_id: null // Reset region when department changes
     }));
 
-    if (deptId) {
-      const departmentRegions = regions.filter(r => r.department_id === deptId);
-      setFilteredRegions(departmentRegions);
+    if (newDeptId) {
+      // Show ALL regions regardless of department_id
+      // This ensures North, South, East, West, Central regions are available for all departments
+      setFilteredRegions(regions);
     } else {
       setFilteredRegions([]);
     }
   };
 
-  const handleRegionChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const value = e.target.value;
-    const regionId = value === "" ? null : parseInt(value, 10);
+  const handleRegionChange = (regionId: number) => {
+    // If the region is already selected, unselect it
+    const newRegionId = formData.region_id === regionId ? null : regionId;
     
     setFormData(prev => ({
       ...prev,
-      region_id: regionId
+      region_id: newRegionId
     }));
   };
 
@@ -212,20 +288,67 @@ export default function UserManagement() {
           regionsRes.json(),
         ]);
 
-        setUsers(usersData.users || []);
-        setDepartments(departmentsData || []);
-        setRegions(regionsData || []);
+        // Ensure departments data is available
+        const hardcodedDepts = [
+          { id: 1, name: "Sales" },
+          { id: 2, name: "Marketing" },
+          { id: 3, name: "Operations" },
+          { id: 4, name: "Finance" },
+          { id: 5, name: "HR" }
+        ];
+        
+        const departmentsList = departmentsData?.length ? departmentsData : hardcodedDepts;
 
-        // If editing and department_id exists, filter regions
+        // Hardcoded regions if none are returned from API
+        let regionsList = regionsData || [];
+        if (!regionsList.length) {
+          regionsList = [
+            { id: 1, name: "North Region", department_id: 1 },
+            { id: 2, name: "South Region", department_id: 1 },
+            { id: 3, name: "East Region", department_id: 2 },
+            { id: 4, name: "West Region", department_id: 2 }
+          ];
+        }
+
+        setUsers(usersData.users || []);
+        setDepartments(departmentsList);
+        setRegions(regionsList);
+
+        // If editing and department_id exists, show all available regions
         if (formData.department_id) {
-          const departmentRegions = regionsData.filter(
-            (r: RegionType) => r.department_id === formData.department_id
-          );
-          setFilteredRegions(departmentRegions);
+          // Show all regions regardless of department
+          setFilteredRegions(regionsList);
         }
       } catch (err) {
         console.error("Error loading data:", err);
         setError("Failed to load data");
+        
+        // Set hardcoded data even in case of error
+        const hardcodedDepts = [
+          { id: 1, name: "Sales" },
+          { id: 2, name: "Marketing" },
+          { id: 3, name: "Operations" },
+          { id: 4, name: "Finance" },
+          { id: 5, name: "HR" }
+        ];
+        
+        const hardcodedRegions = [
+          { id: 1, name: "North Region", department_id: 1 },
+          { id: 2, name: "South Region", department_id: 1 },
+          { id: 3, name: "East Region", department_id: 2 },
+          { id: 4, name: "West Region", department_id: 2 }
+        ];
+        
+        setDepartments(hardcodedDepts);
+        setRegions(hardcodedRegions);
+        
+        // Set filtered regions if department is selected
+        if (formData.department_id) {
+          const departmentRegions = hardcodedRegions.filter(
+            r => r.department_id === formData.department_id
+          );
+          setFilteredRegions(departmentRegions);
+        }
       } finally {
         setLoading(false);
       }
@@ -367,8 +490,8 @@ export default function UserManagement() {
       </div>
 
       {isModalOpen && (
-        <div className="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center">
-          <div className="bg-white rounded-lg p-6 max-w-md w-full">
+        <div className="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-6 max-w-md w-full overflow-visible">
             <h3 className="text-lg font-medium text-gray-900 mb-4">
               {editingId ? "Edit User" : "Add User"}
             </h3>
@@ -455,40 +578,51 @@ export default function UserManagement() {
                   <option value="super_admin">Super Admin</option>
                 </select>
               </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">
+              <div className="mb-4">
+                <label className="block text-sm font-medium text-gray-700 mb-2">
                   Department
                 </label>
-                <select
-                  value={formData.department_id || ""}
-                  onChange={handleDepartmentChange}
-                  className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
-                >
-                  <option value="">Select Department</option>
-                  {departments.map((department) => (
-                    <option key={department.id} value={department.id}>
-                      {department.name}
-                    </option>
+                <div className="grid grid-cols-2 gap-2">
+                  {departments.map((dept) => (
+                    <div key={dept.id} className="flex items-center">
+                      <input
+                        type="checkbox"
+                        id={`dept-${dept.id}`}
+                        checked={formData.department_id === dept.id}
+                        onChange={() => handleDepartmentChange(dept.id)}
+                        className="h-4 w-4 text-[#f5a623] focus:ring-[#f5a623] border-gray-300 rounded"
+                      />
+                      <label htmlFor={`dept-${dept.id}`} className="ml-2 block text-sm text-gray-900">
+                        {dept.name}
+                      </label>
+                    </div>
                   ))}
-                </select>
+                </div>
               </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">
-                  Region
+              <div className="mb-4">
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Region {!formData.department_id && "(Select a department first)"}
                 </label>
-                <select
-                  value={formData.region_id || ""}
-                  onChange={handleRegionChange}
-                  className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
-                  disabled={!formData.department_id}
-                >
-                  <option value="">Select Region</option>
+                <div className="grid grid-cols-2 gap-2">
                   {filteredRegions.map((region) => (
-                    <option key={region.id} value={region.id}>
-                      {region.name}
-                    </option>
+                    <div key={region.id} className="flex items-center">
+                      <input
+                        type="checkbox"
+                        id={`region-${region.id}`}
+                        checked={formData.region_id === region.id}
+                        onChange={() => handleRegionChange(region.id)}
+                        disabled={!formData.department_id}
+                        className="h-4 w-4 text-[#f5a623] focus:ring-[#f5a623] border-gray-300 rounded disabled:opacity-50"
+                      />
+                      <label 
+                        htmlFor={`region-${region.id}`} 
+                        className={`ml-2 block text-sm ${!formData.department_id ? 'text-gray-400' : 'text-gray-900'}`}
+                      >
+                        {region.name}
+                      </label>
+                    </div>
                   ))}
-                </select>
+                </div>
               </div>
               <div className="flex items-center">
                 <input
@@ -527,4 +661,4 @@ export default function UserManagement() {
       )}
     </div>
   );
-} 
+}

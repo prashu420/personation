@@ -38,6 +38,17 @@ export const authOptions: AuthOptions = {
         try {
           console.log("Attempting to authenticate user:", credentials.email);
           
+          // Log the database connection string (but mask the password for security)
+          const connectionString = process.env.DATABASE_URL || '';
+          const matches = connectionString.match(/postgresql:\/\/(.*?):(.*?)@(.*?):(\d+)\/(.*?)(?:\?.*)?$/);
+          
+          if (matches) {
+            const [, user, , host] = matches;
+            console.log("DB Connection Info:", `postgresql://${user}:***@${host}`);
+          } else {
+            console.log("Could not parse DB connection string");
+          }
+          
           const result = await query(
             `SELECT u.*, d.department_name as department_name, r.region_name as region_name 
              FROM users u 
@@ -97,14 +108,21 @@ export const authOptions: AuthOptions = {
     },
     async session({ session, token }) {
       if (session.user) {
-        session.user.id = parseInt(token.id as string);
-        session.user.user_id = token.user_id as number;
+        // Convert token.id to number and set it as both id and user_id for compatibility
+        const userId = parseInt(token.id as string);
+        session.user.id = userId;
+        session.user.user_id = userId; // Ensure user_id is also set
+        
+        // Set other user properties
         session.user.name = token.name as string;
         session.user.role = token.role as string;
         session.user.department_id = token.department_id as number | null;
         session.user.region_id = token.region_id as number | null;
         session.user.department_name = token.department_name as string | null;
         session.user.region_name = token.region_name as string | null;
+        
+        // Debug log to verify both ID fields are set
+        console.log("Session user IDs set - id:", session.user.id, "user_id:", session.user.user_id);
       }
       return session;
     }

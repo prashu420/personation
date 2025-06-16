@@ -9,7 +9,7 @@ export const revalidate = 0;
 export async function GET() {
   try {
     const result = await query(
-      'SELECT department_id as id, department_name FROM departments ORDER BY department_name',
+      'SELECT department_id as id, department_name as name FROM departments ORDER BY department_name',
       []
     );
 
@@ -43,7 +43,7 @@ export async function POST(req: Request) {
     }
 
     const result = await query(
-      "INSERT INTO departments (department_name) VALUES ($1) RETURNING *",
+      "INSERT INTO departments (department_name) VALUES ($1) RETURNING department_id as id, department_name as name",
       [department_name]
     );
 
@@ -55,4 +55,4 @@ export async function POST(req: Request) {
       { status: 500 }
     );
   }
-} 
+}

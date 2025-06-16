@@ -59,6 +59,7 @@ export const authOptions: AuthOptions = {
   callbacks: {
     async jwt({ token, user }) {
       if (user) {
+        token.id = user.id;
         token.role = user.role;
         token.department_id = user.department_id;
         token.region_id = user.region_id;
@@ -69,6 +70,7 @@ export const authOptions: AuthOptions = {
     },
     async session({ session, token }) {
       if (session.user) {
+        session.user.id = parseInt(token.id as string, 10);
         session.user.role = token.role as string;
         session.user.department_id = token.department_id as number | null;
         session.user.region_id = token.region_id as number | null;

@@ -8,21 +8,48 @@ import PresentationList from "@/app/components/PresentationList";
 import UserManagement from "@/app/components/UserManagement";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
+import PresentationComments from "@/app/components/PresentationComments";
 
 interface Presentation {
   id: number;
   presentation_id: number;
-  file_name: string;
-  file_path: string;
+  // Source file fields
+  source_file_name: string;
+  source_file_path: string;
+  source_upload_date: string;
+  source_uploaded_by: {
+    user_id: number;
+    username: string;
+  };
+  // Delivered file fields
+  delivered_file_name: string | null | undefined;
+  delivered_file_path: string | null | undefined;
+  delivered_upload_date: string | null | undefined;
+  delivered_by: {
+    user_id: number;
+    username: string;
+  } | null | undefined;
+  // Common fields
   expected_delivery_date: string;
   voice_note_path: string | null;
-  upload_date: string;
-  type: 'original' | 'revised';
+  status: string;
+  notes: string;
   salesperson: {
     username: string;
     email: string;
     department: string;
+    region: string;
   };
+  comments: Comment[];
+}
+
+interface Comment {
+  comment_id: number;
+  user_id: number;
+  username: string;
+  comment_text: string;
+  created_at: string;
+  file_type: "source" | "delivered";
 }
 
 export default function SuperAdminDashboard() {
@@ -32,6 +59,8 @@ export default function SuperAdminDashboard() {
   const [presentations, setPresentations] = useState<Presentation[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [selectedPresentation, setSelectedPresentation] = useState<Presentation | null>(null);
+  const [showCommentsModal, setShowCommentsModal] = useState(false);
 
   const fetchPresentations = async () => {
     try {
@@ -114,6 +143,95 @@ export default function SuperAdminDashboard() {
     }
   };
 
+  const handleOpenComments = (presentation: Presentation) => {
+    setSelectedPresentation(presentation);
+    setShowCommentsModal(true);
+  };
+
+  const handleCloseComments = () => {
+    setShowCommentsModal(false);
+    setSelectedPresentation(null);
+  };
+
+  const handleAddComment = async (comment: string) => {
+    if (!selectedPresentation) return;
+
+    try {
+      const response = await fetch('/api/comments', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          presentation_id: selectedPresentation.presentation_id,
+          comment_text: comment
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to add comment');
+      }
+
+      toast.success("Comment added successfully");
+      await fetchPresentations();
+      return response.json();
+    } catch (err) {
+      console.error('Error adding comment:', err);
+      toast.error(err instanceof Error ? err.message : 'Failed to add comment');
+      throw err;
+    }
+  };
+
+  const handleApprovePresentation = async (presentationId: number) => {
+    try {
+      const response = await fetch('/api/presentations/approve', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ 
+          presentation_id: presentationId,
+          notes: 'Approved by super admin'
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to approve presentation');
+      }
+
+      toast.success("Presentation approved successfully");
+      await fetchPresentations();
+    } catch (err) {
+      console.error('Error approving presentation:', err);
+      toast.error(err instanceof Error ? err.message : 'Failed to approve presentation');
+    }
+  };
+
+  const handleUpdateStatus = async (presentationId: number, newStatus: 'work_in_progress' | 'completed') => {
+    try {
+      const response = await fetch(`/api/presentations/${presentationId}/update-status`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ status: newStatus }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to update status');
+      }
+
+      toast.success(`Status updated to ${newStatus.replace('_', ' ')}`);
+      await fetchPresentations();
+    } catch (err) {
+      console.error('Error updating presentation status:', err);
+      toast.error(err instanceof Error ? err.message : 'Failed to update status');
+    }
+  };
+
   if (status === "loading" || loading) {
     return (
       <DashboardLayout role="super_admin">
@@ -134,30 +252,98 @@ export default function SuperAdminDashboard() {
     );
   }
 
-  const sourcePresentations = presentations
-    .filter(p => p.type === 'original')
-    .map(p => ({ ...p, presentation_id: p.id }))
-    .sort((a, b) => new Date(a.expected_delivery_date).getTime() - new Date(b.expected_delivery_date).getTime());
-
-  const deliveredPresentations = presentations
-    .filter(p => p.type === 'revised')
-    .map(p => ({ ...p, presentation_id: p.id }))
-    .sort((a, b) => new Date(b.upload_date).getTime() - new Date(a.upload_date).getTime());
-
-  const allPresentations = presentations
-    .map(p => ({ ...p, presentation_id: p.id }))
-    .sort((a, b) => {
-      if (a.type === 'original' && b.type === 'original') {
-        // For source files, sort by nearest expected delivery date
-        return new Date(a.expected_delivery_date).getTime() - new Date(b.expected_delivery_date).getTime();
-      } else if (a.type === 'revised' && b.type === 'revised') {
-        // For delivered files, sort by most recent upload date
-        return new Date(b.upload_date).getTime() - new Date(a.upload_date).getTime();
-      } else {
-        // If comparing different types, show source files first
-        return a.type === 'original' ? -1 : 1;
+  // Create presentation ID sets to track assignments and avoid duplicates
+  const assignedPresentations = new Set<number>();
+  
+  // First assign presentations to archives (only those with status = 'Approved')
+  const archivedPresentations = presentations
+    .filter(p => {
+      const status = (p.status || '').toLowerCase();
+      if (status === 'approved') {
+        assignedPresentations.add(p.id);
+        return true;
       }
-    });
+      return false;
+    })
+    .map(p => ({
+      ...p,
+      presentation_id: p.id
+    }))
+    .sort((a, b) => {
+      // Sort by expected delivery date if available
+      const dateA = a.expected_delivery_date ? new Date(a.expected_delivery_date).getTime() : 
+                  (a.source_upload_date ? new Date(a.source_upload_date).getTime() : 0);
+      const dateB = b.expected_delivery_date ? new Date(b.expected_delivery_date).getTime() : 
+                  (b.source_upload_date ? new Date(b.source_upload_date).getTime() : 0);
+      return dateB - dateA; // Most recent first
+    }) as Presentation[];
+
+  // Use a Map for delivered presentations to ensure we only get one presentation per file
+  const deliveredMap = new Map<string, Presentation>();
+  
+  // Process presentations with 'Delivered' status
+  presentations.forEach(p => {
+    // Skip if already assigned to another tab
+    if (assignedPresentations.has(p.id)) {
+      return;
+    }
+    
+    // Only include presentations with status exactly equal to 'delivered'
+    const status = (p.status || '').toLowerCase();
+    if (status === 'delivered') {
+      // Create a unique key using presentation ID
+      const key = `${p.id}`;
+      
+      // If we haven't seen this presentation before, add it
+      if (!deliveredMap.has(key)) {
+        deliveredMap.set(key, {
+          ...p,
+          presentation_id: p.id
+        });
+        assignedPresentations.add(p.id);
+      }
+    }
+  });
+  
+  // Convert map values to array and sort
+  const deliveredPresentations = Array.from(deliveredMap.values())
+    .sort((a, b) => {
+      const dateA = a.delivered_upload_date ? new Date(a.delivered_upload_date).getTime() : 
+                  (a.source_upload_date ? new Date(a.source_upload_date).getTime() : 0);
+      const dateB = b.delivered_upload_date ? new Date(b.delivered_upload_date).getTime() : 
+                  (b.source_upload_date ? new Date(b.source_upload_date).getTime() : 0);
+      return dateB - dateA; // Newest first
+    }) as Presentation[];
+  
+  // Source presentations are all presentations not yet assigned
+  const sourcePresentations = presentations
+    .filter(p => !assignedPresentations.has(p.id))
+    .map(p => ({
+      ...p,
+      presentation_id: p.id,
+      status: p.status || 'pending'
+    }))
+    .sort((a, b) => new Date(a.expected_delivery_date).getTime() - new Date(b.expected_delivery_date).getTime()) as Presentation[];
+
+  // All presentations
+  const allPresentations = presentations
+    .map(p => ({
+      ...p,
+      presentation_id: p.id,
+      status: p.status || 'pending'
+    }))
+    .sort((a, b) => {
+      // If both have delivered files, sort by delivered date
+      if (a.delivered_file_name && b.delivered_file_name) {
+        const dateA = a.delivered_upload_date ? new Date(a.delivered_upload_date).getTime() : 0;
+        const dateB = b.delivered_upload_date ? new Date(b.delivered_upload_date).getTime() : 0;
+        return dateB - dateA; // newest first
+      }
+      // Otherwise sort by source upload date
+      const dateA = a.source_upload_date ? new Date(a.source_upload_date).getTime() : 0;
+      const dateB = b.source_upload_date ? new Date(b.source_upload_date).getTime() : 0;
+      return dateB - dateA; // newest first
+    }) as Presentation[];
 
   return (
     <DashboardLayout role="super_admin">
@@ -165,11 +351,37 @@ export default function SuperAdminDashboard() {
         <h1 className="text-2xl font-semibold mb-6">Super Admin Dashboard</h1>
         
         <Tabs defaultValue="source" className="w-full" onValueChange={setActiveTab}>
-          <TabsList className="grid w-full grid-cols-4">
-            <TabsTrigger value="source">Source Files ({sourcePresentations.length})</TabsTrigger>
-            <TabsTrigger value="delivered">Delivered Files ({deliveredPresentations.length})</TabsTrigger>
-            <TabsTrigger value="users">User Management</TabsTrigger>
-            <TabsTrigger value="all">All Files ({presentations.length})</TabsTrigger>
+          <TabsList className="grid w-full grid-cols-5 bg-white p-1.5 shadow">
+            <TabsTrigger 
+              value="source" 
+              className="data-[state=active]:bg-[#f5a623] data-[state=active]:text-white text-[#f5a623] hover:text-[#d48c1c] font-medium"
+            >
+              Source Files ({sourcePresentations.length})
+            </TabsTrigger>
+            <TabsTrigger 
+              value="delivered" 
+              className="data-[state=active]:bg-[#f5a623] data-[state=active]:text-white text-[#f5a623] hover:text-[#d48c1c] font-medium"
+            >
+              Delivered Files ({deliveredPresentations.length})
+            </TabsTrigger>
+            <TabsTrigger 
+              value="archive" 
+              className="data-[state=active]:bg-[#f5a623] data-[state=active]:text-white text-[#f5a623] hover:text-[#d48c1c] font-medium"
+            >
+              Archive ({archivedPresentations.length})
+            </TabsTrigger>
+            <TabsTrigger 
+              value="users" 
+              className="data-[state=active]:bg-[#f5a623] data-[state=active]:text-white text-[#f5a623] hover:text-[#d48c1c] font-medium"
+            >
+              User Management
+            </TabsTrigger>
+            <TabsTrigger 
+              value="all" 
+              className="data-[state=active]:bg-[#f5a623] data-[state=active]:text-white text-[#f5a623] hover:text-[#d48c1c] font-medium"
+            >
+              All Files ({presentations.length})
+            </TabsTrigger>
           </TabsList>
 
           <TabsContent value="source">
@@ -177,14 +389,17 @@ export default function SuperAdminDashboard() {
               <div className="text-center py-4">No source presentations found</div>
             ) : (
               <PresentationList
-                presentations={sourcePresentations}
+                presentations={sourcePresentations as unknown as import("@/app/types/presentation").Presentation[]}
                 showUserInfo={true}
                 isSuperAdmin={true}
                 onViewPresentation={(presentation) => {
-                  const fileUrl = `${window.location.origin}${presentation.file_path}`;
+                  // Use source_file_path which is guaranteed to exist in the unified schema
+                  const fileUrl = `${window.location.origin}${presentation.source_file_path}`;
                   window.open(fileUrl, "_blank");
                 }}
                 onUploadRevised={handleUploadRevised}
+                onApprove={handleApprovePresentation}
+                onUpdateStatus={handleUpdateStatus}
               />
             )}
           </TabsContent>
@@ -194,14 +409,45 @@ export default function SuperAdminDashboard() {
               <div className="text-center py-4">No delivered presentations found</div>
             ) : (
               <PresentationList
-                presentations={deliveredPresentations}
+                presentations={deliveredPresentations as unknown as import("@/app/types/presentation").Presentation[]}
                 showUserInfo={true}
                 isSuperAdmin={true}
                 onViewPresentation={(presentation) => {
-                  const fileUrl = `${window.location.origin}${presentation.file_path}`;
+                  // Use delivered_file_path for delivered presentations
+                  const fileUrl = `${window.location.origin}${presentation.delivered_file_path}`;
                   window.open(fileUrl, "_blank");
                 }}
+                onUpdateStatus={handleUpdateStatus}
               />
+            )}
+          </TabsContent>
+
+          <TabsContent value="archive">
+            {archivedPresentations.length === 0 ? (
+              <div className="text-center py-4">No archived presentations found</div>
+            ) : (
+              <div className="w-full">
+                <PresentationList
+                  presentations={archivedPresentations as unknown as import("@/app/types/presentation").Presentation[]}
+                  showUserInfo={true}
+                  isSuperAdmin={true}
+                  onViewPresentation={(presentation) => {
+                    // Use the appropriate file path based on what's available
+                    const fileUrl = `${window.location.origin}${
+                      presentation.delivered_file_path || presentation.source_file_path
+                    }`;
+                    window.open(fileUrl, "_blank");
+                  }}
+                  onRequestChanges={async (presentationId, comment) => {
+                    const presentation = presentations.find(p => p.presentation_id === presentationId);
+                    if (presentation) {
+                      handleOpenComments(presentation);
+                    }
+                    return Promise.resolve();
+                  }}
+                  onUpdateStatus={handleUpdateStatus}
+                />
+              </div>
             )}
           </TabsContent>
 
@@ -214,19 +460,32 @@ export default function SuperAdminDashboard() {
               <div className="text-center py-4">No presentations found</div>
             ) : (
               <PresentationList
-                presentations={allPresentations}
+                presentations={allPresentations as unknown as import("@/app/types/presentation").Presentation[]}
                 showUserInfo={true}
                 isSuperAdmin={true}
                 onViewPresentation={(presentation) => {
-                  const fileUrl = `${window.location.origin}${presentation.file_path}`;
+                  // Use the appropriate file path based on what's available
+                  const fileUrl = `${window.location.origin}${
+                    presentation.delivered_file_path || presentation.source_file_path
+                  }`;
                   window.open(fileUrl, "_blank");
                 }}
                 onUploadRevised={handleUploadRevised}
+                onUpdateStatus={handleUpdateStatus}
               />
             )}
           </TabsContent>
         </Tabs>
       </div>
+      
+      {/* Add the Comments Modal */}
+      {showCommentsModal && selectedPresentation && (
+        <PresentationComments
+          presentation={selectedPresentation as unknown as import("@/app/types/presentation").Presentation}
+          onClose={handleCloseComments}
+          onAddComment={handleAddComment}
+        />
+      )}
     </DashboardLayout>
   );
-} 
+}

@@ -41,7 +41,7 @@ export default function DashboardLayout({ children, role }: DashboardLayoutProps
   return (
     <div className="min-h-screen flex flex-col bg-gray-100">
       {/* Navigation Bar */}
-      <nav className="bg-white shadow-md">
+      <nav className="bg-white shadow-md shrink-0">
         <div className="w-full px-4">
           <div className="flex justify-between items-center h-16">
             <div className="flex items-center gap-8">
@@ -68,14 +68,17 @@ export default function DashboardLayout({ children, role }: DashboardLayoutProps
                 </Link>
               </div>
             </div>
+            
             <div className="flex items-center gap-6">
               <div className="flex items-center gap-2 text-sm">
                 <span className="text-gray-600 font-medium">
-                  {session?.user?.email}
+                  {session?.user?.name}
                 </span>
-                <span className="text-[#f5a623] font-medium">
-                  ({role})
-                </span>
+                {role === "super_admin" && (
+                  <span className="text-[#f5a623] font-medium">
+                    ({role})
+                  </span>
+                )}
               </div>
               <button
                 onClick={handleSignOut}
@@ -89,9 +92,9 @@ export default function DashboardLayout({ children, role }: DashboardLayoutProps
       </nav>
 
       {/* Main Content */}
-      <div className="flex-1 flex flex-col">
+      <main className="flex-1 overflow-auto">
         {children}
-      </div>
+      </main>
     </div>
   );
-} 
+}

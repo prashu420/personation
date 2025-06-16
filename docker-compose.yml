@@ -1,0 +1,26 @@
+version: '3.8'
+
+services:
+  presentation-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - DATABASE_URL=${DATABASE_URL}
+      - NEXTAUTH_URL=${NEXTAUTH_URL:-http://localhost:3000}
+      - NEXTAUTH_SECRET=${NEXTAUTH_SECRET}
+    volumes:
+      # Bind mounts for the upload directories
+      - ./public/uploads/original:/app/public/uploads/original
+      - ./public/uploads/revised:/app/public/uploads/revised
+      - ./public/voice_notes:/app/public/voice_notes
+    # Just run the server, don't try to set permissions
+    command: node server.js
+
+volumes:
+  upload-data:
+    driver: local 

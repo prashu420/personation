@@ -1,5 +1,30 @@
-import { query } from "../lib/db";
+import { Pool } from 'pg';
+import dotenv from "dotenv";
 import bcrypt from "bcryptjs";
+
+// Load environment variables
+dotenv.config();
+
+// Set up connection with explicit SSL settings
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: {
+    rejectUnauthorized: false
+  }
+});
+
+// Helper function for database queries
+async function query(text: string, params?: any[]) {
+  console.log('Executing query:', { text });
+  try {
+    const res = await pool.query(text, params);
+    console.log('Query completed:', { rowCount: res.rowCount });
+    return res;
+  } catch (error: any) {
+    console.error('Query error:', error.message);
+    throw error;
+  }
+}
 
 async function seedUsers() {
   try {
