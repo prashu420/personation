@@ -61,21 +61,11 @@ export default function PresentationComments({
     setError(null);
     
     try {
-      // Try to add the comment directly to skip the intermediate step
-      const response = await fetch('/api/comments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          presentation_id: presentation.presentation_id,
-          comment_text: newComment,
-          file_type: 'delivered' // Required by the database schema
-        })
-      });
+      // Use the parent's onAddComment callback
+      await onAddComment(newComment);
       
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`API error: ${errorText}`);
-      }
+      // Clear the comment field
+      setNewComment('');
       
       // Refresh comments after adding
       const getResponse = await fetch(`/api/comments?presentation_id=${presentation.presentation_id}`);
@@ -86,7 +76,6 @@ export default function PresentationComments({
       
       const data = await getResponse.json();
       setComments(data.comments || []);
-      setNewComment('');
     } catch (err) {
       console.error('Error adding comment:', err);
       setError('Failed to add comment. Please try again.');
@@ -111,8 +100,8 @@ export default function PresentationComments({
   };
 
   return (
-    <div className="fixed inset-0 bg-gray-600 bg-opacity-75 flex items-center justify-center z-50">
-      <div className="bg-white rounded-lg p-6 max-w-2xl w-full max-h-[80vh] flex flex-col">
+    <div className="fixed inset-0 bg-gray-600 bg-opacity-75 flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-lg p-6 max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
         <div className="flex justify-between items-center mb-4">
           <h2 className="text-xl font-semibold text-gray-900">
             Comments for {presentation.file_name}
@@ -153,8 +142,8 @@ export default function PresentationComments({
           </div>
         </details>
         
-        <h3 className="text-lg font-medium text-gray-900 mb-2">Comments</h3>
-        <div className="mb-4 flex-grow overflow-y-auto">
+        <h3 className="text-lg font-medium text-gray-900 mb-2 flex-shrink-0">Comments</h3>
+        <div className="mb-4 flex-grow overflow-y-auto min-h-[250px] max-h-[400px]">
           {isLoading ? (
             <div className="flex justify-center items-center h-40">
               <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-blue-500"></div>
@@ -189,20 +178,21 @@ export default function PresentationComments({
           )}
         </div>
         
-        <div className="border-t pt-2">
-          <div className="flex items-center gap-2">
+        <div className="border-t pt-2 flex-shrink-0">
+          <div className="flex items-start gap-2">
             <textarea
-              className="flex-grow p-1 border border-gray-300 rounded-md text-sm"
-              rows={1}
+              className="flex-grow p-3 border border-gray-300 rounded-md text-sm resize-y min-h-[80px] max-h-[200px]"
+              rows={3}
               placeholder="Add a comment..."
               value={newComment}
               onChange={(e) => setNewComment(e.target.value)}
               disabled={isSubmitting}
+              style={{ resize: 'vertical' }}
             ></textarea>
             <button
               onClick={handleSubmitComment}
               disabled={!newComment.trim() || isSubmitting}
-              className="px-3 py-1 bg-blue-600 text-white rounded-md disabled:opacity-50 whitespace-nowrap text-sm"
+              className="px-4 py-2 bg-blue-600 text-white rounded-md disabled:opacity-50 whitespace-nowrap text-sm self-start mt-1"
             >
               {isSubmitting ? 'Sending...' : 'Add'}
             </button>

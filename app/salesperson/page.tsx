@@ -55,12 +55,13 @@ export default function SalespersonLanding() {
   }
 
   const handleCardClick = (option: string) => {
-    if (option === "landing-pages") {
-      alert("Landing Pages feature coming soon!");
-      return;
+    if (option === "presentations") {
+      // Only presentations should work - redirect to dashboard
+      router.push("/salesperson/dashboard");
+    } else {
+      // All other options show "Feature coming soon"
+      alert("Feature coming soon!");
     }
-    // All other options redirect to the main dashboard
-    router.push("/salesperson/dashboard");
   };
 
   const handleUpload = async (formData: FormData) => {

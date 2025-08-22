@@ -14,8 +14,10 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    console.log('[USERS-API] Fetching users in alphabetical order');
+
     const users = await query(`
-      SELECT 
+      SELECT
         u.user_id as id,
         u.username,
         u.email,
@@ -28,7 +30,7 @@ export async function GET(request: Request) {
       FROM users u
       LEFT JOIN departments d ON u.department_id = d.department_id
       LEFT JOIN regions r ON u.region_id = r.region_id
-      ORDER BY u.user_id
+      ORDER BY u.username ASC
     `);
 
     // If include_passwords is true, fetch passwords separately

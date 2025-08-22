@@ -14,13 +14,13 @@ export default function ForgotPassword() {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [resetUrl, setResetUrl] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
-    setResetUrl(null);
+    setMessage("");
 
     try {
       // Validate email
@@ -38,11 +38,13 @@ export default function ForgotPassword() {
         throw new Error(data.error || "Something went wrong");
       }
 
+      setMessage(data.message);
       setSuccess(true);
-      // Store reset URL for development mode
-      if (data.development?.resetUrl) {
-        setResetUrl(data.development.resetUrl);
-      }
+
+      // Redirect to verification page after 2 seconds
+      setTimeout(() => {
+        router.push(`/auth/verify-reset-code?email=${encodeURIComponent(email)}`);
+      }, 2000);
     } catch (err) {
       setError(err instanceof z.ZodError ? err.errors[0].message : err instanceof Error ? err.message : "An error occurred");
     } finally {
@@ -55,24 +57,26 @@ export default function ForgotPassword() {
       <div className="min-h-screen flex items-center justify-center bg-gray-50 py-12 px-4 sm:px-6 lg:px-8">
         <div className="max-w-md w-full space-y-8">
           <div className="text-center">
-            <h2 className="mt-6 text-3xl font-extrabold text-gray-900">Check the console</h2>
+            <div className="flex justify-center mb-4">
+              <Image
+                src="/assets/logos/image.png"
+                alt="Madison Logic Logo"
+                width={140}
+                height={35}
+                className="w-auto h-8"
+                quality={100}
+              />
+            </div>
+            <h2 className="mt-6 text-3xl font-extrabold text-gray-900">Check Your Email</h2>
             <p className="mt-2 text-sm text-gray-600">
-              If an account exists with that email, we've sent password reset instructions.
+              {message}
             </p>
-            {resetUrl && (
-              <div className="mt-4 p-4 bg-gray-100 rounded-md">
-                <p className="text-sm text-gray-700 font-medium">Development Mode: Reset Link</p>
-                <a 
-                  href={resetUrl}
-                  className="mt-2 text-sm text-blue-600 hover:text-blue-800 break-all"
-                >
-                  {resetUrl}
-                </a>
-              </div>
-            )}
+            <p className="mt-4 text-sm text-gray-500">
+              You will be redirected to enter the verification code shortly...
+            </p>
           </div>
           <div className="mt-4 text-center">
-            <Link href="/auth/signin" className="text-blue-600 hover:text-blue-800">
+            <Link href="/auth/signin" className="text-[#f5a623] hover:text-[#d48c1c]">
               Return to sign in
             </Link>
           </div>
@@ -86,17 +90,18 @@ export default function ForgotPassword() {
       <div className="max-w-md w-full space-y-8">
         <div className="flex flex-col items-center">
           <Image
-            src="/assets/logos/aissyst_logo.png"
-            alt="Alssyst Logo"
-            width={200}
-            height={70}
-            className="w-auto h-16 mb-4"
+            src="/assets/logos/image.png"
+            alt="Madison Logic Logo"
+            width={140}
+            height={35}
+            className="w-auto h-8 mb-4"
+            quality={100}
           />
           <h2 className="mt-2 text-center text-3xl font-extrabold text-gray-900">
-            Reset your password
+            Forgot Password
           </h2>
           <p className="mt-2 text-center text-sm text-gray-600">
-            Enter your email address and we'll send you instructions to reset your password.
+            Enter your email address and we'll send you a verification code.
           </p>
         </div>
         <form className="mt-8 space-y-6" onSubmit={handleSubmit}>
@@ -113,7 +118,7 @@ export default function ForgotPassword() {
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                className="appearance-none rounded-md relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 focus:outline-none focus:ring-blue-500 focus:border-blue-500 focus:z-10 sm:text-sm"
+                className="appearance-none rounded-md relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 focus:outline-none focus:ring-[#f5a623] focus:border-[#f5a623] focus:z-10 sm:text-sm"
                 placeholder="Email address"
               />
             </div>
@@ -131,16 +136,16 @@ export default function ForgotPassword() {
               disabled={loading}
               className={`group relative w-full flex justify-center py-2 px-4 border border-transparent text-sm font-medium rounded-md text-white ${
                 loading
-                  ? "bg-blue-400 cursor-not-allowed"
-                  : "bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500"
+                  ? "bg-gray-400 cursor-not-allowed"
+                  : "bg-[#f5a623] hover:bg-[#d48c1c] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#f5a623]"
               }`}
             >
-              {loading ? "Processing..." : "Reset password"}
+              {loading ? "Sending..." : "Send Verification Code"}
             </button>
           </div>
 
           <div className="text-center">
-            <Link href="/auth/signin" className="text-sm text-blue-600 hover:text-blue-800">
+            <Link href="/auth/signin" className="text-sm text-[#f5a623] hover:text-[#d48c1c]">
               Back to sign in
             </Link>
           </div>

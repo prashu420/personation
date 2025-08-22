@@ -3,6 +3,24 @@ import CredentialsProvider from "next-auth/providers/credentials";
 import bcrypt from "bcryptjs";
 import { query } from "@/lib/db";
 
+declare module "next-auth" {
+  interface User {
+    id: number;
+    user_id: number;
+    email: string;
+    name: string;
+    role: string;
+    department_id: number | null;
+    region_id: number | null;
+    department_name: string | null;
+    region_name: string | null;
+  }
+
+  interface Session {
+    user: User;
+  }
+}
+
 export const authOptions: AuthOptions = {
   providers: [
     CredentialsProvider({
@@ -70,12 +88,21 @@ export const authOptions: AuthOptions = {
     },
     async session({ session, token }) {
       if (session.user) {
-        session.user.id = parseInt(token.id as string, 10);
+        // Convert token.id to number and set it as both id and user_id for compatibility
+        const userId = parseInt(token.id as string);
+        session.user.id = userId;
+        session.user.user_id = userId; // Ensure user_id is also set
+
+        // Set other user properties
+        session.user.name = token.name as string;
         session.user.role = token.role as string;
         session.user.department_id = token.department_id as number | null;
         session.user.region_id = token.region_id as number | null;
         session.user.department_name = token.department_name as string | null;
         session.user.region_name = token.region_name as string | null;
+
+        // Debug log to verify both ID fields are set
+        console.log("Session user IDs set - id:", session.user.id, "user_id:", session.user.user_id);
       }
       return session;
     }
@@ -86,5 +113,6 @@ export const authOptions: AuthOptions = {
   session: {
     strategy: "jwt"
   },
-  secret: process.env.NEXTAUTH_SECRET
-}; 
+  secret: process.env.NEXTAUTH_SECRET,
+  debug: process.env.NODE_ENV === 'development'
+};

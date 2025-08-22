@@ -28,6 +28,8 @@ export default function AdminDashboard() {
   const [isRecordingWithUpload, setIsRecordingWithUpload] = useState(false);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [recordingPresentationId, setRecordingPresentationId] = useState<number | null>(null);
+  const [teamMembers, setTeamMembers] = useState<any[]>([]);
+  const [loadingTeamMembers, setLoadingTeamMembers] = useState(false);
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -36,6 +38,22 @@ export default function AdminDashboard() {
       router.push("/unauthorized");
     }
   }, [status, session, router]);
+
+  const fetchTeamMembers = async () => {
+    try {
+      setLoadingTeamMembers(true);
+      const response = await fetch('/api/users/team-members');
+      if (!response.ok) throw new Error('Failed to fetch team members');
+
+      const data = await response.json();
+      setTeamMembers(data);
+    } catch (error) {
+      console.error('Error fetching team members:', error);
+      toast.error('Failed to fetch team members');
+    } finally {
+      setLoadingTeamMembers(false);
+    }
+  };
 
   const fetchPresentations = async () => {
     try {
@@ -137,6 +155,7 @@ export default function AdminDashboard() {
   useEffect(() => {
     if (session?.user) {
       fetchPresentations();
+      fetchTeamMembers();
     }
   }, [session]);
 
@@ -213,15 +232,17 @@ export default function AdminDashboard() {
   };
   
   
-  const handleRecordingComplete = (audioBlob: Blob) => {
+  const handleRecordingComplete = async (audioBlob: Blob) => {
     setAudioBlob(audioBlob);
+    
+    // If this is for a specific presentation
     if (recordingPresentationId) {
-      handleVoiceNoteUpload(recordingPresentationId, audioBlob);
-    }
-    setIsRecordingWithUpload(false);
-    setRecordingPresentationId(null);
+      await handleVoiceNoteUpload(recordingPresentationId, audioBlob);
+      setRecordingPresentationId(null);
+    } 
+    // Otherwise keep the audio blob for use with new presentation
   };
-
+  
   const handleVoiceNoteUpload = async (presentationId: number, audioBlob: Blob) => {
     const formData = new FormData();
     formData.append("audio", audioBlob);
@@ -241,28 +262,66 @@ export default function AdminDashboard() {
     }
   };
 
+  // Using the existing handleCloseComments function
   const handleAddComment = async (comment: string) => {
-    if (!selectedPresentation) return;
+    if (!selectedPresentation || !comment.trim()) return;
 
     try {
-      const response = await fetch('/api/comments', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          presentation_id: selectedPresentation.presentation_id,
-          comment_text: comment
-        }),
-      });
+      // Check if this is a delivered file
+      const hasDeliveredFile = selectedPresentation.delivered_file_path ||
+                              (selectedPresentation.status === 'delivered') ||
+                              (selectedPresentation.status === 'delivered_via_email');
+      
+      let response;
+      
+      if (hasDeliveredFile) {
+        // Use request-changes endpoint for delivered files
+        response = await fetch(`/api/presentations/${selectedPresentation.presentation_id}/request-changes`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            comment,
+            file_type: 'delivered'
+          }),
+        });
+      } else {
+        // Use comments endpoint for source files
+        response = await fetch('/api/comments', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            presentation_id: selectedPresentation.presentation_id,
+            comment_text: comment,
+            file_type: 'source'
+          }),
+        });
+      }
 
       if (!response.ok) {
-        const errorData = await response.json();
-        throw new Error(errorData.error || 'Failed to add comment');
+        const errorText = await response.text();
+        let errorMessage;
+        try {
+          const errorData = JSON.parse(errorText);
+          errorMessage = errorData.error || `HTTP error! status: ${response.status}`;
+        } catch {
+          errorMessage = `HTTP error! status: ${response.status}`;
+        }
+        throw new Error(errorMessage);
       }
 
       toast.success("Comment added successfully");
+      
+      // Fetch updated presentations
       await fetchPresentations();
+      
+      // Close the comments modal after successful comment
+      setShowCommentsModal(false);
+      setSelectedPresentation(null);
+      
       return response.json();
     } catch (err) {
       console.error('Error adding comment:', err);
@@ -323,9 +382,9 @@ export default function AdminDashboard() {
       return;
     }
     
-    // Only include presentations with status exactly equal to 'delivered'
+    // Include presentations with status 'delivered' or 'delivered_via_email'
     const status = (p.status || '').toLowerCase();
-    if (status === 'delivered') {
+    if (status === 'delivered' || status === 'delivered_via_email') {
       // Create a unique key using presentation_id to ensure uniqueness
       // This ensures we don't show the same presentation multiple times
       const key = `${p.id}`;
@@ -434,6 +493,15 @@ export default function AdminDashboard() {
               onSubmit={handleUploadPresentation}
               isUploading={isUploading}
               error={uploadError}
+              onUploadStart={() => setIsUploading(true)}
+              onUploadComplete={() => {
+                setIsUploading(false);
+                fetchPresentations(); // Refresh the list
+              }}
+              onUploadError={(error) => {
+                setIsUploading(false);
+                setUploadError(error);
+              }}
             />
           </div>
         )}
@@ -442,11 +510,12 @@ export default function AdminDashboard() {
           console.log('Tab changed to:', value);
           setActiveTab(value);
         }}>
-          <TabsList className="grid w-full grid-cols-4">
+          <TabsList className="grid w-full grid-cols-5">
             <TabsTrigger value="source">Source Files ({sourcePresentations.length})</TabsTrigger>
             <TabsTrigger value="delivered">Delivered Files ({deliveredPresentations.length})</TabsTrigger>
             <TabsTrigger value="all">All Files ({allPresentations.length})</TabsTrigger>
             <TabsTrigger value="archive">Archive ({archivedPresentations.length})</TabsTrigger>
+            <TabsTrigger value="team">Team Members ({teamMembers.length})</TabsTrigger>
           </TabsList>
 
           <TabsContent value="source">
@@ -471,24 +540,54 @@ export default function AdminDashboard() {
                     setIsRecordingWithUpload(true);
                   }}
                   onRequestChanges={async (presentationId, comment) => {
+                    // If comment is empty, open the comments modal instead
+                    if (!comment) {
+                      const presentation = presentations.find(p => p.id === presentationId);
+                      if (presentation) {
+                        setSelectedPresentation(presentation);
+                        setShowCommentsModal(true);
+                        return;
+                      }
+                    }
+                    
                     try {
                       const response = await fetch(`/api/presentations/${presentationId}/request-changes`, {
                         method: 'POST',
                         headers: {
                           'Content-Type': 'application/json',
                         },
-                        body: JSON.stringify({ comment }),
+                        body: JSON.stringify({ 
+                          comment,
+                          file_type: 'delivered' // Include file_type parameter
+                        }),
                       });
 
+                      // Get error message details if available
                       if (!response.ok) {
-                        throw new Error('Failed to request changes');
+                        const errorText = await response.text();
+                        let errorMessage;
+                        try {
+                          const errorData = JSON.parse(errorText);
+                          errorMessage = errorData.error || `HTTP error! status: ${response.status}`;
+                        } catch {
+                          errorMessage = `HTTP error! status: ${response.status}`;
+                        }
+                        console.error('Request changes failed:', errorMessage);
+                        toast.error('Failed to request changes: ' + errorMessage);
+                        return; // Return without throwing to prevent unhandled rejection
                       }
 
+                      toast.success('Changes requested successfully');
+                      
                       // Refresh presentations after requesting changes
                       await fetchPresentations();
+                      
+                      // Close the comments modal if it's open
+                      setShowCommentsModal(false);
                     } catch (error) {
                       console.error('Error requesting changes:', error);
-                      throw error;
+                      toast.error('Failed to request changes: ' + (error instanceof Error ? error.message : 'Unknown error'));
+                      // Don't rethrow to prevent the unhandled rejection error
                     }
                   }}
                 />
@@ -541,6 +640,18 @@ export default function AdminDashboard() {
                     }}
                     onApprove={handleApprovePresentation}
                     onRequestChanges={async (presentationId, comment) => {
+                      // If comment is null/undefined, open the comments modal instead
+                      if (comment === null || comment === undefined) {
+                        const presentation = presentations.find(p => p.id === presentationId);
+                        if (presentation) {
+                          // Open the comments modal
+                          setSelectedPresentation(presentation);
+                          setShowCommentsModal(true);
+                          return;
+                        }
+                      }
+                      
+                      // If we have a comment, process it
                       try {
                         const response = await fetch(`/api/presentations/${presentationId}/request-changes`, {
                           method: 'POST',
@@ -554,11 +665,17 @@ export default function AdminDashboard() {
                           throw new Error('Failed to request changes');
                         }
 
+                        toast.success('Changes requested successfully');
+                        
                         // Refresh presentations after requesting changes
                         await fetchPresentations();
+                        
+                        // Close the modal after successful submission
+                        setShowCommentsModal(false);
+                        setSelectedPresentation(null);
                       } catch (error) {
                         console.error('Error requesting changes:', error);
-                        throw error;
+                        toast.error('Failed to request changes: ' + (error instanceof Error ? error.message : 'Unknown error'));
                       }
                     }}
                   />
@@ -603,24 +720,54 @@ export default function AdminDashboard() {
                   }}
                   onApprove={handleApprovePresentation}
                   onRequestChanges={async (presentationId, comment) => {
+                    // If comment is empty, open the comments modal instead
+                    if (!comment) {
+                      const presentation = presentations.find(p => p.id === presentationId);
+                      if (presentation) {
+                        setSelectedPresentation(presentation);
+                        setShowCommentsModal(true);
+                        return;
+                      }
+                    }
+                    
                     try {
                       const response = await fetch(`/api/presentations/${presentationId}/request-changes`, {
                         method: 'POST',
                         headers: {
                           'Content-Type': 'application/json',
                         },
-                        body: JSON.stringify({ comment }),
+                        body: JSON.stringify({ 
+                          comment,
+                          file_type: 'delivered' // Include file_type parameter
+                        }),
                       });
 
+                      // Get error message details if available
                       if (!response.ok) {
-                        throw new Error('Failed to request changes');
+                        const errorText = await response.text();
+                        let errorMessage;
+                        try {
+                          const errorData = JSON.parse(errorText);
+                          errorMessage = errorData.error || `HTTP error! status: ${response.status}`;
+                        } catch {
+                          errorMessage = `HTTP error! status: ${response.status}`;
+                        }
+                        console.error('Request changes failed:', errorMessage);
+                        toast.error('Failed to request changes: ' + errorMessage);
+                        return; // Return without throwing to prevent unhandled rejection
                       }
 
+                      toast.success('Changes requested successfully');
+                      
                       // Refresh presentations after requesting changes
                       await fetchPresentations();
+                      
+                      // Close the comments modal if it's open
+                      setShowCommentsModal(false);
                     } catch (error) {
                       console.error('Error requesting changes:', error);
-                      throw error;
+                      toast.error('Failed to request changes: ' + (error instanceof Error ? error.message : 'Unknown error'));
+                      // Don't rethrow to prevent the unhandled rejection error
                     }
                   }}
                 />
@@ -646,6 +793,70 @@ export default function AdminDashboard() {
                     window.open(fileUrl, "_blank");
                   }}
                 />
+              </div>
+            )}
+          </TabsContent>
+
+          <TabsContent value="team">
+            {loadingTeamMembers ? (
+              <div className="text-center py-4">Loading team members...</div>
+            ) : teamMembers.length === 0 ? (
+              <div className="text-center py-4">No team members found in your region</div>
+            ) : (
+              <div className="w-full">
+                <div className="bg-white rounded-lg shadow overflow-hidden">
+                  <div className="px-6 py-4 border-b border-gray-200">
+                    <h3 className="text-lg font-medium text-gray-900">Regional Team Members</h3>
+                    <p className="text-sm text-gray-600">All team members in your region</p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full divide-y divide-gray-200">
+                      <thead className="bg-gray-50">
+                        <tr>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Name</th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Email</th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Role</th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Region</th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="bg-white divide-y divide-gray-200">
+                        {teamMembers.map((member) => (
+                          <tr key={member.user_id} className="hover:bg-gray-50">
+                            <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                              {member.username}
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                              {member.email}
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
+                                member.role === 'salesperson' ? 'bg-blue-100 text-blue-800' :
+                                member.role === 'sub_admin' ? 'bg-green-100 text-green-800' :
+                                member.role === 'admin' ? 'bg-purple-100 text-purple-800' :
+                                'bg-gray-100 text-gray-800'
+                              }`}>
+                                {member.role === 'salesperson' ? 'Team Member' :
+                                 member.role === 'sub_admin' ? 'Manager' :
+                                 member.role === 'admin' ? 'Regional Head' : member.role}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                              {member.region_name || 'N/A'}
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
+                                member.is_active ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                              }`}>
+                                {member.is_active ? 'Active' : 'Inactive'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
             )}
           </TabsContent>

@@ -136,65 +136,67 @@ export default function SalespersonDashboard() {
   // Removed debug logs to prevent React hook errors
 
   const getFilteredPresentations = () => {
-    // Create one-time sorted and filtered collections of presentations
-    if (!filteredCollections) {
-      // Track assigned presentations to prevent duplication
-      const assignedPresentations = new Set<number>();
-      
-      // First, populate the archive with approved presentations
-      const archivedPresentations = presentations.filter(p => {
-        const status = (p.status || '').toLowerCase();
-        if (status === 'approved') {
-          assignedPresentations.add(p.id);
-          return true;
-        }
-        return false;
-      }).sort((a, b) => {
-        const dateA = a.expected_delivery_date ? new Date(a.expected_delivery_date).getTime() : Infinity;
-        const dateB = b.expected_delivery_date ? new Date(b.expected_delivery_date).getTime() : Infinity;
-        return dateA - dateB; // Soonest first
-      });
-      
-      // Next, populate delivered with delivered presentations (excluding any already assigned)
-      const deliveredPresentations = presentations.filter(p => {
-        if (assignedPresentations.has(p.id)) return false;
-        
-        const status = (p.status || '').toLowerCase();
-        if (status === 'delivered') {
-          assignedPresentations.add(p.id);
-          return true;
-        }
-        return false;
-      }).sort((a, b) => {
-        const dateA = a.delivered_upload_date ? new Date(a.delivered_upload_date).getTime() : 
-                     (a.upload_date ? new Date(a.upload_date).getTime() : 0);
-        const dateB = b.delivered_upload_date ? new Date(b.delivered_upload_date).getTime() : 
-                     (b.upload_date ? new Date(b.upload_date).getTime() : 0);
-        return dateB - dateA; // Newest first
-      });
-      
-      // Finally, populate source with all remaining presentations
-      const sourcePresentations = presentations.filter(p => {
-        if (assignedPresentations.has(p.id)) return false;
+    // Always recalculate filtered collections when presentations change
+    // Track assigned presentations to prevent duplication
+    const assignedPresentations = new Set<number>();
+    
+    // First, populate the archive with approved presentations
+    const archivedPresentations = presentations.filter(p => {
+      const status = (p.status || '').toLowerCase();
+      if (status === 'approved') {
         assignedPresentations.add(p.id);
         return true;
-      }).sort((a, b) => {
-        const dateA = a.expected_delivery_date ? new Date(a.expected_delivery_date).getTime() : Infinity;
-        const dateB = b.expected_delivery_date ? new Date(b.expected_delivery_date).getTime() : Infinity;
-        return dateA - dateB; // Soonest first
-      });
+      }
+      return false;
+    }).sort((a, b) => {
+      const dateA = a.expected_delivery_date ? new Date(a.expected_delivery_date).getTime() : Infinity;
+      const dateB = b.expected_delivery_date ? new Date(b.expected_delivery_date).getTime() : Infinity;
+      return dateA - dateB; // Soonest first
+    });
+    
+    // Next, populate delivered with delivered presentations (excluding any already assigned)
+    const deliveredPresentations = presentations.filter(p => {
+      if (assignedPresentations.has(p.id)) return false;
       
-      // Store these collections for future reference
-      setFilteredCollections({
-        archive: archivedPresentations,
-        delivered: deliveredPresentations,
-        source: sourcePresentations
-      });
+      const status = (p.status || '').toLowerCase();
+      if (status === 'delivered' || status === 'delivered_via_email') {
+        assignedPresentations.add(p.id);
+        return true;
+      }
+      return false;
+    }).sort((a, b) => {
+      const dateA = a.delivered_upload_date ? new Date(a.delivered_upload_date).getTime() : 
+                   (a.upload_date ? new Date(a.upload_date).getTime() : 0);
+      const dateB = b.delivered_upload_date ? new Date(b.delivered_upload_date).getTime() : 
+                   (b.upload_date ? new Date(b.upload_date).getTime() : 0);
+      return dateB - dateA; // Newest first
+    });
+    
+    // Finally, populate source with all remaining presentations
+    const sourcePresentations = presentations.filter(p => {
+      if (assignedPresentations.has(p.id)) return false;
+      assignedPresentations.add(p.id);
+      return true;
+    }).sort((a, b) => {
+      const dateA = a.expected_delivery_date ? new Date(a.expected_delivery_date).getTime() : Infinity;
+      const dateB = b.expected_delivery_date ? new Date(b.expected_delivery_date).getTime() : Infinity;
+      return dateA - dateB; // Soonest first
+    });
+    
+    // Update the current filtered collections
+    const currentCollections = {
+      archive: archivedPresentations,
+      delivered: deliveredPresentations,
+      source: sourcePresentations
+    };
+    
+    // Update state if needed
+    if (JSON.stringify(currentCollections) !== JSON.stringify(filteredCollections)) {
+      setFilteredCollections(currentCollections);
     }
     
     // Return the appropriate collection based on the active tab
-    if (!filteredCollections) return [];
-    return filteredCollections[activeTab as keyof typeof filteredCollections] || [];
+    return currentCollections[activeTab as keyof typeof currentCollections] || [];
   };
 
   const handleUpload = async (formData: FormData) => {
@@ -350,7 +352,7 @@ export default function SalespersonDashboard() {
 
   const handleAddComment = async (comment: string) => {
     if (!selectedPresentation || !comment.trim()) return;
-    console.log('Requesting changes for presentation:', selectedPresentation);
+    console.log('Adding comment for presentation:', selectedPresentation.id);
 
     try {
       // Check if this is a delivered presentation (has a delivered file) or just a source file
@@ -378,11 +380,10 @@ export default function SalespersonDashboard() {
           throw new Error(errorText);
         }
         
-        console.log('Changes requested successfully');
-        toast.success("Changes requested successfully");
+        toast.success('Change request submitted successfully');
       } else {
-        // For source-only presentations, just add a comment
-        console.log('Adding comment to source-only presentation...');
+        // For source-only presentations, use the comments API
+        console.log('Using comments API for source-only presentation...');
         const response = await fetch('/api/comments', {
           method: 'POST',
           headers: {
@@ -390,24 +391,28 @@ export default function SalespersonDashboard() {
           },
           body: JSON.stringify({
             presentation_id: selectedPresentation.id,
-            comment_text: comment
+            comment_text: comment,
+            file_type: 'source' // Specify the file_type parameter
           }),
         });
-
+        
         if (!response.ok) {
-          const errorData = await response.json();
+          const errorData = await response.json().catch(() => ({ error: 'Unknown error' }));
+          toast.error(errorData.error || 'Failed to add comment');
           throw new Error(errorData.error || 'Failed to add comment');
         }
         
-        toast.success("Comment added successfully");
+        toast.success('Comment added successfully');
       }
-
-      await fetchPresentations(); // Refresh the presentations list
-      setShowCommentsModal(false); // Close the modal
+      
+      // Refresh the presentations list after adding comment
+      await fetchPresentations();
+      
+      // Close the modal
+      handleCloseComments();
     } catch (err) {
       console.error('Error in handleAddComment:', err);
       toast.error(err instanceof Error ? err.message : 'Failed to process request');
-      throw err;
     }
   };
 
@@ -498,6 +503,15 @@ export default function SalespersonDashboard() {
                 onSubmit={handleUpload}
                 isUploading={uploading}
                 error={error}
+                onUploadStart={() => setUploading(true)}
+                onUploadComplete={() => {
+                  setUploading(false);
+                  fetchPresentations(); // Refresh the list
+                }}
+                onUploadError={(error) => {
+                  setUploading(false);
+                  setError(error);
+                }}
               />
             </div>
           )}
@@ -521,16 +535,28 @@ export default function SalespersonDashboard() {
           <div className="flex-1 overflow-auto">
             <PresentationList
               presentations={getFilteredPresentations()}
-              showUserInfo={true}
+              showUserInfo={false}
               onViewPresentation={handleViewPresentation}
               isSalesperson={true}
               onApprove={handleApprovePresentation}
               onDelete={handleDeletePresentation}
               onRequestChanges={async (presentationId, comment) => {
+                console.log('Request changes called for presentation:', presentationId);
                 const presentation = presentations.find(p => p.id === presentationId);
+                
                 if (presentation) {
-                  handleOpenComments(presentation);
+                  // If comment is provided directly, add it
+                  if (comment && comment.trim() !== '') {
+                    setSelectedPresentation(presentation);
+                    await handleAddComment(comment);
+                    return Promise.resolve();
+                  } else {
+                    // Otherwise just open the comments modal
+                    handleOpenComments(presentation);
+                    return Promise.resolve();
+                  }
                 }
+                
                 return Promise.resolve();
               }}
             />

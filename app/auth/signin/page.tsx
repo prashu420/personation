@@ -83,11 +83,12 @@ export default function SignIn() {
                 className="flex items-center justify-center mb-4"
               >
                 <Image
-                  src="/assets/logos/aissyst_logo.png"
-                  alt="Alssyst Logo"
-                  width={200}
-                  height={70}
-                  className="w-auto h-16 mb-4"
+                  src="/assets/logos/image.png"
+                  alt="Madison Logic Logo"
+                  width={140}
+                  height={35}
+                  className="w-auto h-8 mb-4"
+                  quality={100}
                 />
               </motion.div>
               <motion.h1 

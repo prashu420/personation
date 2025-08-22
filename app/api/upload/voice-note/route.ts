@@ -2,9 +2,8 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { query } from "@/lib/db";
-import { writeFile } from "fs/promises";
-import { join } from "path";
 import db from "@/lib/db";
+import { uploadFileToGCS } from "@/lib/cloudStorage";
 
 export async function POST(request: Request) {
   try {
@@ -68,20 +67,18 @@ export async function POST(request: Request) {
       );
     }
 
-    // Create voice notes directory if it doesn't exist
-    const uploadDir = join(process.cwd(), "public", "uploads", "voice-notes");
+    // Upload voice note to Google Cloud Storage
     const fileName = `voice_note_${presentationId}_${Date.now()}.mp3`;
-    const filePath = join(uploadDir, fileName);
-    const relativePath = `uploads/voice-notes/${fileName}`;
 
-    // Convert Blob to Buffer and save to file
+    // Convert Blob to Buffer and upload to GCS
     const buffer = Buffer.from(await audioFile.arrayBuffer());
-    await writeFile(filePath, buffer);
+    const gcsFilePath = await uploadFileToGCS(buffer, fileName, 'voice-notes');
+    console.log(`Voice note uploaded to GCS: ${gcsFilePath}`);
 
     // Update the presentation with the voice note path
     await db.query(
       "UPDATE presentations SET voice_note_path = $1 WHERE presentation_id = $2",
-      [relativePath, presentationId]
+      [gcsFilePath, presentationId]
     );
 
     // Log the action in audit_log with file_type
@@ -93,7 +90,7 @@ export async function POST(request: Request) {
 
     return NextResponse.json({
       success: true,
-      voiceNotePath: relativePath,
+      voiceNotePath: gcsFilePath,
     });
   } catch (error) {
     console.error("Error uploading voice note:", error);

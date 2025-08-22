@@ -2,11 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { Pool } from "pg";
-import { join } from "path";
-import { writeFile, mkdir } from "fs/promises";
 import { query } from "@/lib/db";
-import { stat } from 'fs/promises';
-import { existsSync } from 'fs';
+import { uploadFileToGCS } from "@/lib/cloudStorage";
 
 // Create a new pool instance
 const pool = new Pool({
@@ -290,34 +287,7 @@ export async function GET(request: Request) {
   }
 }
 
-// Helper function to ensure consistent path handling
-function getRelativePath(type: 'original' | 'revised' | 'voice', fileName: string) {
-  switch (type) {
-    case 'original':
-      return `uploads/original/${fileName}`;
-    case 'revised':
-      return `uploads/revised/${fileName}`;
-    case 'voice':
-      return `uploads/voice-notes/${fileName}`;
-  }
-}
-
-// Helper function to ensure directories exist
-async function ensureDirectoriesExist() {
-  const publicPath = join(process.cwd(), "public");
-  const paths = [
-    join(publicPath, "uploads", "original"),
-    join(publicPath, "uploads", "revised"),
-    join(publicPath, "uploads", "voice-notes")
-  ];
-  
-  for (const path of paths) {
-    if (!existsSync(path)) {
-      console.log(`Creating directory: ${path}`);
-      await mkdir(path, { recursive: true });
-    }
-  }
-} // Added closing brace
+// No longer need helper functions for GCS
 
 export async function POST(request: NextRequest) {
     console.log("Backend POST: Entered function.");
@@ -340,7 +310,7 @@ export async function POST(request: NextRequest) {
         const currentUserId = session.user.id;
         console.log('Backend POST: Session retrieved for user ID:', currentUserId, 'Role:', session.user.role);
 
-        await ensureDirectoriesExist(); // Ensure upload directories are present
+        // Ready to upload to Google Cloud Storage
 
         // Parse the FormData
         const formData = await request.formData();
@@ -521,11 +491,10 @@ export async function POST(request: NextRequest) {
         }
 
         const uniqueFileName = `${Date.now()}-${originalFileName.replace(/\s+/g, '_')}`;
-        const relativePath = getRelativePath('original', uniqueFileName);
-        const absolutePath = join(process.cwd(), "public", relativePath);
 
-        await writeFile(absolutePath, fileBuffer);
-        console.log(`Backend POST: File saved to ${absolutePath}`);
+        // Upload to Google Cloud Storage instead of local filesystem
+        const gcsFilePath = await uploadFileToGCS(fileBuffer, uniqueFileName, 'original');
+        console.log(`Backend POST: File uploaded to GCS: ${gcsFilePath}`);
         
         // Voice note handling - using the same robust approach as file handling
         let voiceNotePath = null;
@@ -585,12 +554,11 @@ export async function POST(request: NextRequest) {
                 }
                 
                 const audioFileName = `voice_note_${Date.now()}.mp3`;
-                const voiceRelativePath = getRelativePath('voice', audioFileName);
-                const voiceAbsolutePath = join(process.cwd(), "public", voiceRelativePath);
-                
-                await writeFile(voiceAbsolutePath, audioBuffer);
-                console.log(`Backend POST: Voice note saved to ${voiceAbsolutePath}`);
-                voiceNotePath = voiceRelativePath;
+
+                // Upload voice note to Google Cloud Storage
+                const gcsVoicePath = await uploadFileToGCS(audioBuffer, audioFileName, 'voice-notes');
+                console.log(`Backend POST: Voice note uploaded to GCS: ${gcsVoicePath}`);
+                voiceNotePath = gcsVoicePath;
             } catch (error) {
                 console.error('Backend POST: Error processing audio file:', error);
                 // Continue without audio file if there's an error
@@ -621,7 +589,7 @@ export async function POST(request: NextRequest) {
             currentUserId,          // salesperson_id
             currentUserId,          // source_uploaded_by
             originalFileName,       // source_file_name
-            relativePath,           // source_file_path
+            gcsFilePath,            // source_file_path (GCS path)
             expectedDeliveryDate,
             notes,
             timezone,               // Will use the value extracted from either FormData or raw request
@@ -641,13 +609,24 @@ export async function POST(request: NextRequest) {
         const result = await query(insertQuery, values);
         console.log('Backend POST: Presentation saved to DB with ID:', result.rows[0].presentation_id);
 
-        return NextResponse.json({ 
-            message: 'Presentation uploaded successfully', 
+        // Send email notification to super admin asynchronously (don't wait for it)
+        setImmediate(async () => {
+            try {
+                const { notifyPresentationUploaded } = await import('@/lib/email');
+                await notifyPresentationUploaded(result.rows[0].presentation_id);
+            } catch (emailError) {
+                console.error('Error sending email notification:', emailError);
+                // Email failure doesn't affect the upload
+            }
+        });
+
+        return NextResponse.json({
+            message: 'Presentation uploaded successfully',
             data: {
                 id: result.rows[0].presentation_id,
                 savedTimezone: timezone,
                 savedEndClient: endClient
-            } 
+            }
         }, { status: 201 });
 
     } catch (error) {

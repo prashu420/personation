@@ -55,6 +55,7 @@ CREATE TABLE presentations (
         'work_in_progress',
         'completed',
         'delivered', -- Replaced 'revised' with 'delivered'
+        'delivered_via_email', -- When super admin delivers manually via email
         'changes_requested', -- Changes requested by User/Sub-Admin/Admin
         'approved' -- Final approval by User/Sub-Admin/Admin
     )) NOT NULL DEFAULT 'pending',
@@ -97,7 +98,7 @@ CREATE TABLE approval_history (
     presentation_id INT NOT NULL REFERENCES presentations(presentation_id),
     approved_by INT NOT NULL REFERENCES users(user_id),
     approval_status VARCHAR(50) CHECK (approval_status IN (
-        'pending', 'pending_admin_approval', 'admin_approved', 'delivered', 'changes_requested', 'approved'
+        'pending', 'pending_admin_approval', 'admin_approved', 'delivered', 'delivered_via_email', 'changes_requested', 'approved'
     )) NOT NULL, -- Same values as presentations.status, with 'revised' replaced by 'delivered'
     file_type VARCHAR(10) CHECK (file_type IN ('source', 'delivered')) NOT NULL, -- Which file the approval refers to
     approval_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -106,6 +107,23 @@ CREATE TABLE approval_history (
 
 -- Create index for performance on approval_history
 CREATE INDEX idx_approval_history_presentation_id ON approval_history(presentation_id);
+
+-- Create the notifications table
+CREATE TABLE notifications (
+    notification_id SERIAL PRIMARY KEY,
+    user_id INT NOT NULL REFERENCES users(user_id),
+    presentation_id INT REFERENCES presentations(presentation_id),
+    message TEXT NOT NULL,
+    notification_type VARCHAR(50) NOT NULL, -- e.g., 'file_upload', 'comment_added', 'status_change'
+    is_read BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Create indexes for better performance when querying notifications
+CREATE INDEX idx_notifications_user_id ON notifications(user_id);
+CREATE INDEX idx_notifications_presentation_id ON notifications(presentation_id);
+CREATE INDEX idx_notifications_is_read ON notifications(is_read);
+CREATE INDEX idx_notifications_created_at ON notifications(created_at);
 
 -- Create the presentation_workflow_view with both source and delivered file info, including timezone
 CREATE VIEW presentation_workflow_view AS
@@ -143,3 +161,28 @@ LEFT JOIN
     departments d ON u_salesperson.department_id = d.department_id
 LEFT JOIN 
     regions r ON u_salesperson.region_id = r.region_id;
+
+-- Create a view to get user notifications with related information
+CREATE VIEW user_notifications_view AS
+SELECT 
+    n.notification_id,
+    n.user_id,
+    n.presentation_id,
+    n.message,
+    n.notification_type,
+    n.is_read,
+    n.created_at,
+    p.source_file_name,
+    p.delivered_file_name,
+    p.status AS presentation_status,
+    u.username AS recipient_username,
+    u.role AS recipient_role,
+    u_salesperson.username AS presentation_owner
+FROM 
+    notifications n
+LEFT JOIN
+    presentations p ON n.presentation_id = p.presentation_id
+JOIN
+    users u ON n.user_id = u.user_id
+LEFT JOIN
+    users u_salesperson ON p.salesperson_id = u_salesperson.user_id;

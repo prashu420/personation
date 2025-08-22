@@ -1,4 +1,4 @@
-FROM node:18-alpine AS base
+FROM node:20-alpine AS base
 
 # Install dependencies only when needed
 FROM base AS deps
@@ -39,13 +39,9 @@ RUN adduser --system --uid 1001 nextjs
 # Copy public directory first
 COPY --from=builder /app/public ./public
 
-# Create directories for file uploads
+# Set ownership for public directory (no need for upload directories with GCS)
 USER root
-RUN mkdir -p /app/public/uploads/original \
-    /app/public/uploads/revised \
-    /app/public/voice_notes \
-    && chown -R nextjs:nodejs /app/public \
-    && chmod -R 777 /app/public
+RUN chown -R nextjs:nodejs /app/public
 
 # Copy built app
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
@@ -53,6 +49,9 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 
 # Copy next.config.js
 COPY --from=builder /app/next.config.js ./
+
+# Copy Google Cloud Storage service account file
+COPY --from=builder /app/gcs-service-account.json ./
 
 # Install sharp for image processing
 RUN npm install sharp
@@ -68,4 +67,4 @@ ENV HOSTNAME="0.0.0.0"
 # Add healthcheck
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD wget --no-verbose --tries=1 --spider http://localhost:3000/ || exit 1
 
-CMD ["node", "server.js"] 
+CMD ["node", "server.js"]

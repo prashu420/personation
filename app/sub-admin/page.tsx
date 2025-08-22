@@ -34,6 +34,8 @@ export default function SubAdminDashboard() {
   const [isRecordingWithUpload, setIsRecordingWithUpload] = useState(false);
   const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   const [recordingPresentationId, setRecordingPresentationId] = useState<number | null>(null);
+  const [teamMembers, setTeamMembers] = useState<any[]>([]);
+  const [loadingTeamMembers, setLoadingTeamMembers] = useState(false);
 
   useEffect(() => {
     if (status === "unauthenticated") {
@@ -53,6 +55,22 @@ export default function SubAdminDashboard() {
       setSubAdminInfo(data);
     } catch (err) {
       console.error("Error fetching user info:", err);
+    }
+  };
+
+  const fetchTeamMembers = async () => {
+    try {
+      setLoadingTeamMembers(true);
+      const response = await fetch('/api/users/team-members');
+      if (!response.ok) throw new Error('Failed to fetch team members');
+
+      const data = await response.json();
+      setTeamMembers(data);
+    } catch (error) {
+      console.error('Error fetching team members:', error);
+      toast.error('Failed to fetch team members');
+    } finally {
+      setLoadingTeamMembers(false);
     }
   };
 
@@ -132,6 +150,7 @@ export default function SubAdminDashboard() {
     if (session?.user) {
       fetchSubAdminInfo();
       fetchPresentations();
+      fetchTeamMembers();
     }
   }, [session]);
 
@@ -249,7 +268,8 @@ export default function SubAdminDashboard() {
         },
         body: JSON.stringify({
           presentation_id: selectedPresentation.presentation_id,
-          comment_text: comment
+          comment_text: comment,
+          file_type: selectedPresentation.delivered_file_name ? 'delivered' : 'source'
         }),
       });
 
@@ -259,7 +279,14 @@ export default function SubAdminDashboard() {
       }
 
       toast.success("Comment added successfully");
+      
+      // Fetch updated presentations
       await fetchPresentations();
+      
+      // Close the comments modal after successful comment
+      setShowCommentsModal(false);
+      setSelectedPresentation(null);
+      
       return response.json();
     } catch (err) {
       console.error('Error adding comment:', err);
@@ -323,9 +350,9 @@ export default function SubAdminDashboard() {
         return false;
       }
       
-      // Strict match on delivered status only
+      // Include presentations with status 'delivered' or 'delivered_via_email'
       const status = (p.status || '').toLowerCase();
-      if (status === 'delivered') {
+      if (status === 'delivered' || status === 'delivered_via_email') {
         assignedPresentations.add(p.id);
         return true;
       }
@@ -402,6 +429,15 @@ export default function SubAdminDashboard() {
                 onSubmit={handleUploadPresentation}
                 isUploading={isUploading}
                 error={uploadError}
+                onUploadStart={() => setIsUploading(true)}
+                onUploadComplete={() => {
+                  setIsUploading(false);
+                  fetchPresentations(); // Refresh the list
+                }}
+                onUploadError={(error) => {
+                  setIsUploading(false);
+                  setUploadError(error);
+                }}
               />
             </div>
           )}
@@ -422,10 +458,11 @@ export default function SubAdminDashboard() {
         </div>
         
         <Tabs defaultValue="source" className="w-full" onValueChange={setActiveTab}>
-          <TabsList className="grid w-full grid-cols-3">
+          <TabsList className="grid w-full grid-cols-4">
             <TabsTrigger value="source">Source Files ({sourcePresentations.length})</TabsTrigger>
             <TabsTrigger value="delivered">Delivered Files ({deliveredPresentations.length})</TabsTrigger>
             <TabsTrigger value="archive">Archive</TabsTrigger>
+            <TabsTrigger value="team">Team Members ({teamMembers.length})</TabsTrigger>
           </TabsList>
 
           <TabsContent value="source">
@@ -500,6 +537,68 @@ export default function SubAdminDashboard() {
                   window.open(fileUrl, "_blank");
                 }}
               />
+            )}
+          </TabsContent>
+
+          <TabsContent value="team">
+            {loadingTeamMembers ? (
+              <div className="text-center py-4">Loading team members...</div>
+            ) : teamMembers.length === 0 ? (
+              <div className="text-center py-4">No team members found in your department and region</div>
+            ) : (
+              <div className="w-full">
+                <div className="bg-white rounded-lg shadow overflow-hidden">
+                  <div className="px-6 py-4 border-b border-gray-200">
+                    <h3 className="text-lg font-medium text-gray-900">Department & Regional Team Members</h3>
+                    <p className="text-sm text-gray-600">All team members in your department and region</p>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="min-w-full divide-y divide-gray-200">
+                      <thead className="bg-gray-50">
+                        <tr>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Name</th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Email</th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Role</th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Region</th>
+                          <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+                        </tr>
+                      </thead>
+                      <tbody className="bg-white divide-y divide-gray-200">
+                        {teamMembers.map((member) => (
+                          <tr key={member.user_id} className="hover:bg-gray-50">
+                            <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">
+                              {member.username}
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                              {member.email}
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
+                                member.role === 'salesperson' ? 'bg-blue-100 text-blue-800' :
+                                member.role === 'admin' ? 'bg-purple-100 text-purple-800' :
+                                'bg-gray-100 text-gray-800'
+                              }`}>
+                                {member.role === 'salesperson' ? 'Team Member' :
+                                 member.role === 'admin' ? 'Regional Head' : member.role}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                              {member.region_name || 'N/A'}
+                            </td>
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              <span className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
+                                member.is_active ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'
+                              }`}>
+                                {member.is_active ? 'Active' : 'Inactive'}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
             )}
           </TabsContent>
         </Tabs>

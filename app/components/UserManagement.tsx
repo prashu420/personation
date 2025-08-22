@@ -38,7 +38,30 @@ export default function UserManagement() {
   const [selectedDepartment, setSelectedDepartment] = useState<number | null>(null);
   const [selectedRegion, setSelectedRegion] = useState<number | null>(null);
   const [filteredRegions, setFilteredRegions] = useState<RegionType[]>([]);
+
+  // Region creation modal state
+  const [isRegionModalOpen, setIsRegionModalOpen] = useState(false);
+  const [newRegionData, setNewRegionData] = useState({
+    name: "",
+    department_id: 1
+  });
   const [formPasswordVisible, setFormPasswordVisible] = useState(false);
+
+  // Helper function to get role display label
+  const getRoleDisplayLabel = (role: string) => {
+    switch (role) {
+      case 'salesperson':
+        return 'Team Member';
+      case 'sub_admin':
+        return 'Manager';
+      case 'admin':
+        return 'Regional Head';
+      case 'super_admin':
+        return 'Super Admin';
+      default:
+        return role;
+    }
+  };
 
   useEffect(() => {
     fetchData();
@@ -107,29 +130,15 @@ export default function UserManagement() {
         { id: 5, name: "HR" }
       ];
 
-      // Hardcoded regions if none are returned from API
-      let regionsList = regionsData || [];
-      if (!regionsList.length) {
-        regionsList = [
-          { id: 1, name: "North Region", department_id: 1 },
-          { id: 2, name: "South Region", department_id: 1 },
-          { id: 3, name: "East Region", department_id: 1 },
-          { id: 4, name: "West Region", department_id: 1 },
-          { id: 5, name: "Central Region", department_id: 1 }
-        ];
-      }
+      // Use regions from database
+      const regionsList = regionsData || [];
 
       setUsers(mappedUsers);
       setDepartments(departmentsList);
       setRegions(regionsList);
 
-      // If editing and department_id exists, filter regions
-      if (formData.department_id) {
-        const departmentRegions = regionsList.filter(
-          (r: RegionType) => r.department_id === formData.department_id
-        );
-        setFilteredRegions(departmentRegions);
-      }
+      // Always show all regions
+      setFilteredRegions(regionsList);
     } catch (err) {
       console.error("Error fetching data:", err);
       setError("Failed to load data");
@@ -145,20 +154,9 @@ export default function UserManagement() {
       
       setDepartments(hardcodedDepts);
       
-      const hardcodedRegions = [
-        { id: 1, name: "North Region", department_id: 1 },
-        { id: 2, name: "South Region", department_id: 1 },
-        { id: 3, name: "East Region", department_id: 1 },
-        { id: 4, name: "West Region", department_id: 1 },
-        { id: 5, name: "Central Region", department_id: 1 }
-      ];
-      
-      setRegions(hardcodedRegions);
-      
-      if (formData.department_id) {
-        // Show all regions regardless of department in the error fallback case
-        setFilteredRegions(hardcodedRegions);
-      }
+      // Use empty regions in error case - will be populated when user selects department
+      setRegions([]);
+      setFilteredRegions([]);
     } finally {
       setLoading(false);
     }
@@ -174,6 +172,7 @@ export default function UserManagement() {
       region_id: null,
       is_active: true,
     });
+    // Don't clear filtered regions - keep showing all regions
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -218,11 +217,15 @@ export default function UserManagement() {
       region_id: user.region_id,
       is_active: user.is_active,
     });
+
+    // Always show all regions when editing
+    setFilteredRegions(regions);
+
     setIsModalOpen(true);
   };
 
   const handleDelete = async (userId: number) => {
-    if (!confirm("Are you sure you want to delete this user?")) return;
+    if (!confirm("Are you sure you want to delete this user? This will also delete all presentations and data associated with this user.")) return;
 
     try {
       const response = await fetch(`/api/users/${userId}`, {
@@ -230,7 +233,8 @@ export default function UserManagement() {
       });
 
       if (!response.ok) {
-        throw new Error("Failed to delete user");
+        const errorData = await response.json();
+        throw new Error(errorData.error || "Failed to delete user");
       }
 
       fetchData();
@@ -239,23 +243,49 @@ export default function UserManagement() {
     }
   };
 
+  const handleCreateRegion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const response = await fetch("/api/regions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          region_name: newRegionData.name,
+          department_id: newRegionData.department_id
+        }),
+      });
+
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || "Failed to create region");
+      }
+
+      // Reset form and close modal
+      setNewRegionData({ name: "", department_id: 1 });
+      setIsRegionModalOpen(false);
+
+      // Refresh data to show new region
+      fetchData();
+    } catch (error) {
+      console.error("Error creating region:", error);
+      setError(error instanceof Error ? error.message : "Failed to create region");
+    }
+  };
+
   const handleDepartmentChange = (deptId: number) => {
     // If the department is already selected, unselect it
     const newDeptId = formData.department_id === deptId ? null : deptId;
-    
+
     setFormData(prev => ({
       ...prev,
       department_id: newDeptId,
       region_id: null // Reset region when department changes
     }));
 
-    if (newDeptId) {
-      // Show ALL regions regardless of department_id
-      // This ensures North, South, East, West, Central regions are available for all departments
-      setFilteredRegions(regions);
-    } else {
-      setFilteredRegions([]);
-    }
+    // Always show ALL regions regardless of department selection
+    setFilteredRegions(regions);
   };
 
   const handleRegionChange = (regionId: number) => {
@@ -299,26 +329,15 @@ export default function UserManagement() {
         
         const departmentsList = departmentsData?.length ? departmentsData : hardcodedDepts;
 
-        // Hardcoded regions if none are returned from API
-        let regionsList = regionsData || [];
-        if (!regionsList.length) {
-          regionsList = [
-            { id: 1, name: "North Region", department_id: 1 },
-            { id: 2, name: "South Region", department_id: 1 },
-            { id: 3, name: "East Region", department_id: 2 },
-            { id: 4, name: "West Region", department_id: 2 }
-          ];
-        }
+        // Use regions from database
+        const regionsList = regionsData || [];
 
         setUsers(usersData.users || []);
         setDepartments(departmentsList);
         setRegions(regionsList);
 
-        // If editing and department_id exists, show all available regions
-        if (formData.department_id) {
-          // Show all regions regardless of department
-          setFilteredRegions(regionsList);
-        }
+        // Always show all regions
+        setFilteredRegions(regionsList);
       } catch (err) {
         console.error("Error loading data:", err);
         setError("Failed to load data");
@@ -332,23 +351,10 @@ export default function UserManagement() {
           { id: 5, name: "HR" }
         ];
         
-        const hardcodedRegions = [
-          { id: 1, name: "North Region", department_id: 1 },
-          { id: 2, name: "South Region", department_id: 1 },
-          { id: 3, name: "East Region", department_id: 2 },
-          { id: 4, name: "West Region", department_id: 2 }
-        ];
-        
+        // Use empty regions in error case - will be populated when user selects department
         setDepartments(hardcodedDepts);
-        setRegions(hardcodedRegions);
-        
-        // Set filtered regions if department is selected
-        if (formData.department_id) {
-          const departmentRegions = hardcodedRegions.filter(
-            r => r.department_id === formData.department_id
-          );
-          setFilteredRegions(departmentRegions);
-        }
+        setRegions([]);
+        setFilteredRegions([]);
       } finally {
         setLoading(false);
       }
@@ -389,16 +395,28 @@ export default function UserManagement() {
     <div className="space-y-6">
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">Manage Users</h2>
-        <button
-          onClick={() => {
-            setEditingId(null);
-            resetForm();
-            setIsModalOpen(true);
-          }}
-          className="px-4 py-2 bg-[#f5a623] text-white rounded-md hover:bg-[#d48c1c]"
-        >
-          Add User
-        </button>
+        <div className="flex space-x-3">
+          <button
+            onClick={() => {
+              setNewRegionData({ name: "", department_id: 1 });
+              setIsRegionModalOpen(true);
+            }}
+            className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700"
+          >
+            Add Region
+          </button>
+          <button
+            onClick={() => {
+              setEditingId(null);
+              resetForm();
+              setFilteredRegions(regions); // Show all regions for new user
+              setIsModalOpen(true);
+            }}
+            className="px-4 py-2 bg-[#f5a623] text-white rounded-md hover:bg-[#d48c1c]"
+          >
+            Add User
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -449,7 +467,7 @@ export default function UserManagement() {
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
                   <span className="px-2 py-1 text-xs font-medium rounded-full bg-[#f5a623]/20 text-[#f5a623]">
-                    {user.role}
+                    {getRoleDisplayLabel(user.role)}
                   </span>
                 </td>
                 <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
@@ -572,9 +590,9 @@ export default function UserManagement() {
                   className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
                   required
                 >
-                  <option value="salesperson">Salesperson</option>
-                  <option value="sub_admin">Sub-Admin</option>
-                  <option value="admin">Admin</option>
+                  <option value="salesperson">Team Member</option>
+                  <option value="sub_admin">Manager</option>
+                  <option value="admin">Regional Head</option>
                   <option value="super_admin">Super Admin</option>
                 </select>
               </div>
@@ -601,22 +619,21 @@ export default function UserManagement() {
               </div>
               <div className="mb-4">
                 <label className="block text-sm font-medium text-gray-700 mb-2">
-                  Region {!formData.department_id && "(Select a department first)"}
+                  Region
                 </label>
                 <div className="grid grid-cols-2 gap-2">
-                  {filteredRegions.map((region) => (
+                  {regions.map((region) => (
                     <div key={region.id} className="flex items-center">
                       <input
                         type="checkbox"
                         id={`region-${region.id}`}
                         checked={formData.region_id === region.id}
                         onChange={() => handleRegionChange(region.id)}
-                        disabled={!formData.department_id}
-                        className="h-4 w-4 text-[#f5a623] focus:ring-[#f5a623] border-gray-300 rounded disabled:opacity-50"
+                        className="h-4 w-4 text-[#f5a623] focus:ring-[#f5a623] border-gray-300 rounded"
                       />
-                      <label 
-                        htmlFor={`region-${region.id}`} 
-                        className={`ml-2 block text-sm ${!formData.department_id ? 'text-gray-400' : 'text-gray-900'}`}
+                      <label
+                        htmlFor={`region-${region.id}`}
+                        className="ml-2 block text-sm text-gray-900"
                       >
                         {region.name}
                       </label>
@@ -653,6 +670,67 @@ export default function UserManagement() {
                   className="px-4 py-2 text-sm font-medium text-white bg-[#f5a623] rounded-md hover:bg-[#d48c1c]"
                 >
                   {editingId ? "Update" : "Create"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Region Creation Modal */}
+      {isRegionModalOpen && (
+        <div className="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg p-6 max-w-md w-full">
+            <h3 className="text-lg font-medium text-gray-900 mb-4">
+              Add New Region
+            </h3>
+            <form onSubmit={handleCreateRegion} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700">
+                  Region Name
+                </label>
+                <input
+                  type="text"
+                  value={newRegionData.name}
+                  onChange={(e) => setNewRegionData(prev => ({ ...prev, name: e.target.value }))}
+                  className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-[#f5a623] focus:border-[#f5a623]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-2">
+                  Department
+                </label>
+                <select
+                  value={newRegionData.department_id}
+                  onChange={(e) => setNewRegionData(prev => ({ ...prev, department_id: parseInt(e.target.value) }))}
+                  className="block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-[#f5a623] focus:border-[#f5a623]"
+                >
+                  {departments.map((dept) => (
+                    <option key={dept.id} value={dept.id}>
+                      {dept.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex justify-end space-x-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsRegionModalOpen(false);
+                    setNewRegionData({ name: "", department_id: 1 });
+                  }}
+                  className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-sm font-medium text-white bg-green-600 rounded-md hover:bg-green-700"
+                >
+                  Create Region
                 </button>
               </div>
             </form>

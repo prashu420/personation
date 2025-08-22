@@ -4,6 +4,13 @@ import { join } from 'path';
 import { stat } from 'fs/promises';
 import path from 'path';
 
+// Helper function to extract clean filename by removing timestamp prefix
+const getCleanFileName = (storedFileName: string): string => {
+  // Remove timestamp prefix (format: 1234567890123-filename.ext)
+  const match = storedFileName.match(/^\d+-(.+)$/);
+  return match ? match[1] : storedFileName;
+};
+
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
@@ -134,7 +141,7 @@ export async function GET(request: NextRequest) {
           return new NextResponse(fileBuffer, {
             headers: {
               'Content-Type': contentType,
-              'Content-Disposition': `inline; filename="${path.basename(alternativeFile)}"`,
+              'Content-Disposition': `inline; filename="${getCleanFileName(path.basename(alternativeFile))}"`,
               'Cache-Control': 'no-cache, no-store, must-revalidate',
               'Content-Length': fileBuffer.length.toString(),
               'Accept-Ranges': 'bytes',
@@ -190,7 +197,7 @@ export async function GET(request: NextRequest) {
     return new NextResponse(fileBuffer, {
       headers: {
         'Content-Type': contentType,
-        'Content-Disposition': `inline; filename="${filename}"`,
+        'Content-Disposition': `inline; filename="${getCleanFileName(filename)}"`,
         'Cache-Control': 'no-cache, no-store, must-revalidate',
         'Content-Length': fileBuffer.length.toString(),
         'Accept-Ranges': 'bytes',

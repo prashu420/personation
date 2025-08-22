@@ -10,39 +10,16 @@ dotenv.config();
 types.setTypeParser(1114, (stringValue) => stringValue);
 types.setTypeParser(1184, (stringValue) => stringValue);
 
-// Parse connection string manually to ensure proper connection like in seed-all-users.js
-const connectionString = process.env.DATABASE_URL || '';
-const matches = connectionString.match(/postgresql:\/\/(.*?):(.*?)@(.*?):(\d+)\/(.*?)(?:\?.*)?$/);
-
-if (!matches) {
-  console.error('Invalid connection string format');
-  // Don't exit process here as it would crash the server
-}
-
-let poolConfig: any;
-
-if (matches) {
-  const [, user, password, host, port, database] = matches;
-  // Create pool with parsed connection parameters
-  poolConfig = {
-    user,
-    password,
-    host,
-    port: parseInt(port),
-    database,
-    ssl: {
-      rejectUnauthorized: false
-    }
-  };
-} else {
-  // Fallback to connection string if parsing fails
-  poolConfig = {
-    connectionString: process.env.DATABASE_URL,
-    ssl: {
-      rejectUnauthorized: false
-    }
-  };
-}
+// Use connection string directly for better Supabase compatibility
+const poolConfig = {
+  connectionString: process.env.DATABASE_URL,
+  ssl: {
+    rejectUnauthorized: false
+  },
+  max: 20, // Maximum number of clients in the pool
+  idleTimeoutMillis: 30000, // Close idle clients after 30 seconds
+  connectionTimeoutMillis: 5000, // Return an error after 5 seconds if connection could not be established
+};
 
 const pool = new Pool(poolConfig);
 

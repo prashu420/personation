@@ -25,6 +25,10 @@ yarn-error.log*
 # Local env files
 .env
 .env*.local
+.env.docker.local
+
+# Google Cloud Service Account
+gcs-service-account.json
 
 # Vercel
 .vercel

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/app/api/auth/auth-options";
+import { authOptions } from "@/lib/auth";
 import { query } from "@/lib/db";
 
 export async function POST(req: NextRequest) {
@@ -78,14 +78,30 @@ export async function POST(req: NextRequest) {
 
     // Add to audit log
     await query(
-      `INSERT INTO audit_log 
-       (user_id, action, presentation_id, file_type) 
+      `INSERT INTO audit_log
+       (user_id, action, presentation_id, file_type)
        VALUES ($1, $2, $3, $4)`,
       [session.user.id, action, presentation_id, 'source']
     );
 
-    return NextResponse.json({ 
-      success: true, 
+    // Send email notification for status change asynchronously (don't wait for it)
+    setImmediate(async () => {
+      try {
+        const { notifyStatusChanged } = await import('@/lib/email');
+        await notifyStatusChanged(
+          parseInt(presentation_id),
+          currentStatus,
+          newStatus,
+          session.user.id
+        );
+      } catch (emailError) {
+        console.error('Error sending approval email notification:', emailError);
+        // Email failure doesn't affect the approval
+      }
+    });
+
+    return NextResponse.json({
+      success: true,
       newStatus
     });
   } catch (error) {

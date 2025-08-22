@@ -24,10 +24,10 @@ export default function PresentationRowActions({
     role: session?.user?.role 
   });
 
-  // Salesperson: Approve/Request Changes only for delivered or changes_requested files
+  // Salesperson: Approve/Request Changes only for delivered, delivered_via_email, or changes_requested files
   if (
     session?.user?.role === "salesperson" &&
-    (presentation.status === "delivered" || presentation.status === "changes_requested")
+    (presentation.status === "delivered" || presentation.status === "delivered_via_email" || presentation.status === "changes_requested")
   ) {
     return (
       <div>
@@ -64,17 +64,18 @@ export default function PresentationRowActions({
           value={comment}
           onChange={e => setComment(e.target.value)}
           placeholder="Leave a comment (required for request changes)"
-          className="w-full border rounded p-1 text-sm"
+          className="w-full border rounded p-3 text-sm"
+          rows={3}
         />
         <CommentsList comments={presentation.comments || []} />
       </div>
     );
   }
 
-  // Admin/Sub-Admin: Approve/Request Changes for pending/delivered/changes_requested, always allow comment
+  // Admin/Sub-Admin: Approve/Request Changes for pending/delivered/delivered_via_email/changes_requested, always allow comment
   if (
     (session?.user?.role === "admin" || session?.user?.role === "sub_admin") &&
-    (presentation.status === "pending" || presentation.status === "delivered" || presentation.status === "changes_requested")
+    (presentation.status === "pending" || presentation.status === "delivered" || presentation.status === "delivered_via_email" || presentation.status === "changes_requested")
   ) {
     return (
       <div>
@@ -111,7 +112,8 @@ export default function PresentationRowActions({
           value={comment}
           onChange={e => setComment(e.target.value)}
           placeholder="Leave a comment (required for request changes)"
-          className="w-full border rounded p-1 text-sm"
+          className="w-full border rounded p-3 text-sm"
+          rows={3}
         />
         <CommentsList comments={presentation.comments || []} />
       </div>
@@ -121,14 +123,14 @@ export default function PresentationRowActions({
   // All roles: allow adding a comment and show comments
   return (
     <div>
-      <CommentBox presentationId={presentation.presentation_id} onRefresh={onRefresh} />
+      <CommentBox presentationId={presentation.presentation_id} hasDeliveredFile={!!presentation.delivered_file_name || presentation.status === 'delivered_via_email'} onRefresh={onRefresh} />
       <CommentsList comments={presentation.comments || []} />
     </div>
   );
 }
 
 // Helper to post a comment
-function CommentBox({ presentationId, onRefresh }: { presentationId: number; onRefresh?: () => void }) {
+function CommentBox({ presentationId, hasDeliveredFile, onRefresh }: { presentationId: number; hasDeliveredFile: boolean; onRefresh?: () => void }) {
   const [comment, setComment] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -140,7 +142,11 @@ function CommentBox({ presentationId, onRefresh }: { presentationId: number; onR
       const response = await fetch("/api/comments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ presentation_id: presentationId, comment_text: comment }),
+        body: JSON.stringify({
+          presentation_id: presentationId,
+          comment_text: comment,
+          file_type: hasDeliveredFile ? 'delivered' : 'source'
+        }),
       });
       
       if (!response.ok) {
@@ -163,12 +169,12 @@ function CommentBox({ presentationId, onRefresh }: { presentationId: number; onR
 
   return (
     <div className="flex gap-2 my-2">
-      <input
-        type="text"
+      <textarea
         value={comment}
         onChange={e => setComment(e.target.value)}
         placeholder="Add a comment"
-        className="flex-1 border rounded p-1 text-sm"
+        className="flex-1 border rounded p-3 text-sm"
+        rows={2}
       />
       <button
         onClick={submitComment}

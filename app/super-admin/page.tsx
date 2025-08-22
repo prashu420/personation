@@ -61,6 +61,7 @@ export default function SuperAdminDashboard() {
   const [error, setError] = useState<string | null>(null);
   const [selectedPresentation, setSelectedPresentation] = useState<Presentation | null>(null);
   const [showCommentsModal, setShowCommentsModal] = useState(false);
+  const [uploadingFiles, setUploadingFiles] = useState<Set<number>>(new Set());
 
   const fetchPresentations = async () => {
     try {
@@ -111,16 +112,103 @@ export default function SuperAdminDashboard() {
     }
   }, [session]);
 
+  // Direct upload function for revised files
+  const uploadRevisedDirectToGCS = async (file: File, originalPresentationId: number) => {
+    try {
+      // Step 1: Get signed URL
+      console.log('[REVISED-DIRECT-UPLOAD] Getting signed URL for:', file.name);
+      toast.loading("Starting revised file upload...", { id: "revised-upload-toast" });
+
+      const signedUrlResponse = await fetch('/api/get-signed-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: file.name,
+          fileType: file.type,
+          fileSize: file.size,
+          folder: 'revised'
+        })
+      });
+
+      if (!signedUrlResponse.ok) {
+        throw new Error('Failed to get signed URL');
+      }
+
+      const { signedUrl, filePath, originalFileName } = await signedUrlResponse.json();
+
+      // Step 2: Upload directly to GCS
+      console.log('[REVISED-DIRECT-UPLOAD] Uploading to GCS:', filePath);
+      toast.loading("Uploading revised file to cloud storage...", { id: "revised-upload-toast" });
+
+      const uploadResponse = await fetch(signedUrl, {
+        method: 'PUT',
+        body: file,
+        headers: {
+          'Content-Type': file.type,
+        },
+      });
+
+      if (!uploadResponse.ok) {
+        throw new Error('Failed to upload to GCS');
+      }
+
+      // Step 3: Save metadata to database
+      console.log('[REVISED-DIRECT-UPLOAD] Saving metadata to database');
+      toast.loading("Saving revised file details...", { id: "revised-upload-toast" });
+
+      const metadataResponse = await fetch('/api/presentations/revised/metadata', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filePath,
+          originalFileName,
+          originalPresentationId
+        })
+      });
+
+      if (!metadataResponse.ok) {
+        throw new Error('Failed to save metadata');
+      }
+
+      console.log('[REVISED-DIRECT-UPLOAD] Upload completed successfully');
+      toast.success("Revised presentation uploaded successfully!", { id: "revised-upload-toast" });
+
+      return await metadataResponse.json();
+    } catch (error) {
+      console.error('[REVISED-DIRECT-UPLOAD] Error:', error);
+      const errorMessage = error instanceof Error ? error.message : 'Upload failed';
+      toast.error(`Revised upload failed: ${errorMessage}`, { id: "revised-upload-toast" });
+      throw error;
+    }
+  };
+
   const handleUploadRevised = async (presentationId: number, file: File) => {
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("originalPresentationId", presentationId.toString());
+      // Add presentation to uploading set
+      setUploadingFiles(prev => new Set(prev).add(presentationId));
 
-      const response = await fetch("/api/presentations/revised", {
-        method: "POST",
-        body: formData,
-      });
+      console.log("Starting revised presentation upload process");
+
+      // Determine upload method based on file size
+      const fileSizeLimit = 30 * 1024 * 1024; // 30MB
+      const useDirectUpload = file.size > fileSizeLimit;
+
+      console.log(`[REVISED-UPLOAD-METHOD] File size: ${file.size}, Using ${useDirectUpload ? 'direct' : 'server'} upload`);
+
+      if (useDirectUpload) {
+        // Use direct GCS upload for large files
+        await uploadRevisedDirectToGCS(file, presentationId);
+      } else {
+        // Use existing server upload for smaller files
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("originalPresentationId", presentationId.toString());
+
+        console.log(`Uploading file ${file.name} for presentation ID ${presentationId}`);
+        const response = await fetch("/api/presentations/revised", {
+          method: "POST",
+          body: formData,
+        });
 
       if (!response.ok) {
         const errorText = await response.text();
@@ -133,13 +221,136 @@ export default function SuperAdminDashboard() {
         }
         throw new Error(errorMessage);
       }
+      
+        const uploadResponse = await response.json();
+        console.log("File upload successful. Response:", uploadResponse);
+        toast.success("Revised presentation uploaded successfully!");
+      }
 
-      await fetchPresentations();
-      toast.success("Revised presentation uploaded successfully");
-    } catch (err) {
-      console.error("Error uploading revised presentation:", err);
-      const errorMessage = err instanceof Error ? err.message : "Failed to upload revised presentation";
-      toast.error(errorMessage);
+      // Get the presentation details to get the salesperson and send notifications
+      console.log(`Finding presentation with ID ${presentationId} to send notifications`);
+      
+      // First try to find the presentation in the local state
+      let presentation = presentations.find(p => p.id === presentationId || p.presentation_id === presentationId);
+      
+      // If presentation not found in local state, fetch it directly
+      if (!presentation) {
+        console.log(`Presentation with ID ${presentationId} not found in local state. Fetching directly...`);
+        try {
+          const presResponse = await fetch(`/api/presentations/${presentationId}`);
+          if (presResponse.ok) {
+            const presData = await presResponse.json();
+            presentation = presData;
+            console.log(`Directly fetched presentation data:`, presData);
+          }
+        } catch (fetchErr) {
+          console.error(`Error fetching presentation ${presentationId}:`, fetchErr);
+        }
+      }
+      
+      if (presentation) {
+        console.log("Found presentation for notification:", {
+          id: presentation.id || presentation.presentation_id,
+          source_file_name: presentation.source_file_name,
+          salesperson: presentation.salesperson
+        });
+        
+        // NOTIFICATION PROCESS STARTS HERE
+        console.log("Starting notification process...");
+        
+        // Get salesperson ID directly from the presentation
+        let salespersonId;
+        
+        // Check if salesperson is an object and extract the ID
+        if (typeof presentation.salesperson === 'object' && presentation.salesperson) {
+          // Cast to any to access potential properties that might exist at runtime
+          const salespersonObj = presentation.salesperson as any;
+          salespersonId = salespersonObj.user_id || salespersonObj.id;
+          console.log(`Extracted salesperson ID from object: ${salespersonId}`);
+        } else {
+          // If it's not an object, it might be the ID directly
+          salespersonId = presentation.salesperson;
+          console.log(`Using direct salesperson ID: ${salespersonId}`);
+        }
+        
+        // Create direct notification for the salesperson
+        if (salespersonId) {
+          console.log(`Creating notification for salesperson ID: ${salespersonId}`);
+          
+          // Create userIds array with just the salesperson for now
+          const userIds = [salespersonId];
+          
+          // Add admin IDs - using known actual user IDs from the database
+          // User ID 2 is realadmin@example.com (super_admin)
+          const adminIds = [2]; // Known admin ID from logs
+          // For testing, we'll include all potential admin IDs to ensure someone receives notifications
+          const subAdminIds = [3, 4, 5, 6, 7]; 
+          
+          userIds.push(...adminIds, ...subAdminIds);
+          console.log(`Adding notifications for: Salesperson ID ${salespersonId}, Admin IDs [${adminIds.join(', ')}], Sub-Admin IDs [${subAdminIds.join(', ')}]`);
+          console.log(`Final user IDs for notifications: ${userIds.join(', ')}`);
+        
+          if (userIds.length > 0) {
+            // Create the notification message
+            const fileName = file.name;
+            const message = `A new delivered file "${fileName}" has been uploaded for presentation "${presentation.source_file_name}" by Super Admin`;
+            
+            // Send notification to all relevant users
+            const notificationPayload = {
+              user_ids: userIds,
+              message,
+              notification_type: "delivered_file",
+              presentation_id: presentationId
+            };
+            
+            try {
+              console.log("Sending notifications with payload:", JSON.stringify(notificationPayload, null, 2));
+              const notificationResponse = await fetch("/api/notifications", {
+                method: "POST",
+                headers: {
+                  "Content-Type": "application/json"
+                },
+                body: JSON.stringify(notificationPayload)
+              });
+              
+              if (notificationResponse.ok) {
+                const responseData = await notificationResponse.json();
+                console.log("Notifications sent successfully:", responseData);
+                toast.success("Revised presentation uploaded and notifications sent!");
+              } else {
+                const errorText = await notificationResponse.text();
+                console.error(`Failed to send notifications: ${notificationResponse.status} ${notificationResponse.statusText}`);
+                console.error("Error response:", errorText);
+                toast.error("Uploaded file but failed to send notifications");
+              }
+            } catch (error) {
+              console.error("Error sending notifications:", error);
+              toast.error("Error sending notifications");
+            }
+          } else {
+            console.log("No recipients for notifications");
+            toast.success("Revised presentation uploaded!");
+          }
+        } else {
+          console.log("No salesperson ID found for notification");
+          toast.success("Revised presentation uploaded!");
+        }
+      } else {
+        console.log(`Presentation with ID ${presentationId} not found after upload`);
+        toast.success("Revised presentation uploaded!");
+      }
+      
+      fetchPresentations(); // Refresh the presentations list
+    } catch (error) {
+      console.error("Error uploading revised presentation:", error);
+      toast.error(error instanceof Error ? error.message : "Failed to upload revised presentation");
+    } finally {
+      // Remove presentation from uploading set
+      setUploadingFiles(prev => {
+        const newSet = new Set(prev);
+        newSet.delete(presentationId);
+        return newSet;
+      });
     }
   };
 
@@ -157,6 +368,7 @@ export default function SuperAdminDashboard() {
     if (!selectedPresentation) return;
 
     try {
+      // Always use /api/comments endpoint for superadmin - never change status
       const response = await fetch('/api/comments', {
         method: 'POST',
         headers: {
@@ -164,7 +376,8 @@ export default function SuperAdminDashboard() {
         },
         body: JSON.stringify({
           presentation_id: selectedPresentation.presentation_id,
-          comment_text: comment
+          comment_text: comment,
+          file_type: selectedPresentation.delivered_file_name ? 'delivered' : 'source'
         }),
       });
 
@@ -175,6 +388,11 @@ export default function SuperAdminDashboard() {
 
       toast.success("Comment added successfully");
       await fetchPresentations();
+      
+      // Close the comments modal after successful comment
+      setShowCommentsModal(false);
+      setSelectedPresentation(null);
+      
       return response.json();
     } catch (err) {
       console.error('Error adding comment:', err);
@@ -209,7 +427,7 @@ export default function SuperAdminDashboard() {
     }
   };
 
-  const handleUpdateStatus = async (presentationId: number, newStatus: 'work_in_progress' | 'completed') => {
+  const handleUpdateStatus = async (presentationId: number, newStatus: string) => {
     try {
       const response = await fetch(`/api/presentations/${presentationId}/update-status`, {
         method: 'POST',
@@ -224,7 +442,8 @@ export default function SuperAdminDashboard() {
         throw new Error(errorData.error || 'Failed to update status');
       }
 
-      toast.success(`Status updated to ${newStatus.replace('_', ' ')}`);
+      const statusLabel = newStatus.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+      toast.success(`Status updated to ${statusLabel}`);
       await fetchPresentations();
     } catch (err) {
       console.error('Error updating presentation status:', err);
@@ -288,9 +507,9 @@ export default function SuperAdminDashboard() {
       return;
     }
     
-    // Only include presentations with status exactly equal to 'delivered'
+    // Include presentations with status 'delivered' or 'delivered_via_email'
     const status = (p.status || '').toLowerCase();
-    if (status === 'delivered') {
+    if (status === 'delivered' || status === 'delivered_via_email') {
       // Create a unique key using presentation ID
       const key = `${p.id}`;
       
@@ -400,6 +619,18 @@ export default function SuperAdminDashboard() {
                 onUploadRevised={handleUploadRevised}
                 onApprove={handleApprovePresentation}
                 onUpdateStatus={handleUpdateStatus}
+                uploadingFiles={uploadingFiles}
+                onRequestChanges={async (presentationId, comment) => {
+                  // If comment is null/undefined, just open the modal
+                  if (comment === null || comment === undefined) {
+                    const presentation = presentations.find(p => p.id === presentationId);
+                    if (presentation) {
+                      handleOpenComments(presentation);
+                    }
+                    return Promise.resolve();
+                  }
+                  return Promise.resolve();
+                }}
               />
             )}
           </TabsContent>
@@ -418,6 +649,17 @@ export default function SuperAdminDashboard() {
                   window.open(fileUrl, "_blank");
                 }}
                 onUpdateStatus={handleUpdateStatus}
+                onRequestChanges={async (presentationId, comment) => {
+                  // If comment is null/undefined, just open the modal
+                  if (comment === null || comment === undefined) {
+                    const presentation = presentations.find(p => p.id === presentationId);
+                    if (presentation) {
+                      handleOpenComments(presentation);
+                    }
+                    return Promise.resolve();
+                  }
+                  return Promise.resolve();
+                }}
               />
             )}
           </TabsContent>
@@ -472,6 +714,18 @@ export default function SuperAdminDashboard() {
                 }}
                 onUploadRevised={handleUploadRevised}
                 onUpdateStatus={handleUpdateStatus}
+                uploadingFiles={uploadingFiles}
+                onRequestChanges={async (presentationId, comment) => {
+                  // If comment is null/undefined, just open the modal
+                  if (comment === null || comment === undefined) {
+                    const presentation = presentations.find(p => p.id === presentationId);
+                    if (presentation) {
+                      handleOpenComments(presentation);
+                    }
+                    return Promise.resolve();
+                  }
+                  return Promise.resolve();
+                }}
               />
             )}
           </TabsContent>

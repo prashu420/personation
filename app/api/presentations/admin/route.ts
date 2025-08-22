@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/app/api/auth/auth-options";
+import { authOptions } from "@/lib/auth";
 import { query } from "@/lib/db";
 import { toDate, formatInTimeZone } from 'date-fns-tz';
 
@@ -25,17 +25,10 @@ export async function GET() {
       );
     }
 
-    const departmentId = session.user.department_id;
-
-    if (!departmentId) {
-      return NextResponse.json(
-        { error: "Department ID not found" },
-        { status: 400 }
-      );
-    }
+    console.log('Admin API - Admin should see ALL presentations from ALL regions');
 
     const result = await query(
-      `SELECT 
+      `SELECT
         p.presentation_id as id,
         p.presentation_id,
         p.source_file_name,
@@ -65,10 +58,8 @@ export async function GET() {
       LEFT JOIN users delivered_u ON p.delivered_by = delivered_u.user_id
       LEFT JOIN departments d ON u.department_id = d.department_id
       LEFT JOIN regions r ON u.region_id = r.region_id
-      WHERE u.department_id = $1 
-      AND u.is_active = true
-      ORDER BY p.expected_delivery_date ASC`,
-      [departmentId]
+      WHERE u.is_active = true
+      ORDER BY p.expected_delivery_date ASC`
     );
 
     // Debug the query results

@@ -1,24 +1,10 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/app/api/auth/auth-options";
+import { authOptions } from "@/lib/auth";
 import { query } from "@/lib/db";
-import { writeFile, mkdir, stat } from "fs/promises";
-import { join } from "path";
-import { existsSync } from "fs";
+import { uploadFileToGCS } from "@/lib/cloudStorage";
 
-// Helper function to ensure directories exist
-async function ensureDirectoriesExist() {
-  const revisedPath = join(process.cwd(), "public", "uploads", "revised");
-  if (!existsSync(revisedPath)) {
-    console.log(`Creating directory: ${revisedPath}`);
-    await mkdir(revisedPath, { recursive: true });
-  }
-}
 
-// Helper function to ensure consistent path handling
-function getRelativePath(fileName: string) {
-  return `uploads/revised/${fileName}`;
-}
 
 export async function POST(request: Request) {
   try {
@@ -75,30 +61,17 @@ export async function POST(request: Request) {
 
     console.log(`Found original presentation for salesperson: ${originalPresentation.rows[0].salesperson_id}`);
 
-    // Ensure directories exist
-    await ensureDirectoriesExist();
-    console.log("Directory existence verified");
+    // Ready to upload to Google Cloud Storage
 
-    // Create file path for revised presentation
+    // Upload revised presentation to Google Cloud Storage
     const presentationFileName = `${Date.now()}-${file.name}`;
-    const presentationRelativePath = getRelativePath(presentationFileName);
-    const presentationFullPath = join(process.cwd(), "public", presentationRelativePath);
-    
-    console.log(`Saving revised presentation to: ${presentationFullPath}`);
     const fileBuffer = Buffer.from(await file.arrayBuffer());
-    await writeFile(presentationFullPath, fileBuffer);
-    
-    // Verify file was saved
-    try {
-      const fileStats = await stat(presentationFullPath);
-      console.log(`File saved successfully. Size on disk: ${fileStats.size} bytes`);
-    } catch (error) {
-      console.error(`Error verifying file save: ${error}`);
-      return NextResponse.json(
-        { error: "Failed to save file to disk" },
-        { status: 500 }
-      );
-    }
+
+    console.log(`Uploading revised presentation to GCS: ${presentationFileName}`);
+    const gcsFilePath = await uploadFileToGCS(fileBuffer, presentationFileName, 'revised');
+    console.log(`Revised presentation uploaded to GCS: ${gcsFilePath}`);
+
+    // File successfully uploaded to GCS, continue with database update
 
     // Get current presentation status to determine new status
     const statusResult = await query(
@@ -111,7 +84,7 @@ export async function POST(request: Request) {
     
     // Update the presentation with delivered file info
     // If this is a reupload for changes_requested, keep track of it
-    console.log(`Updating presentation with delivered file path: ${presentationRelativePath}`);
+    console.log(`Updating presentation with delivered file path: ${gcsFilePath}`);
     // For both new uploads and resubmissions after changes_requested, 
     // we set the status to 'delivered'
     const result = await query(
@@ -125,7 +98,7 @@ export async function POST(request: Request) {
       RETURNING presentation_id`,
       [
         file.name,
-        presentationRelativePath,
+        gcsFilePath, // Use GCS path instead of local path
         session.user.user_id,
         originalPresentationId
       ]
@@ -137,11 +110,22 @@ export async function POST(request: Request) {
     // Create appropriate log entry message based on status
     let actionMessage = 'Delivered file uploaded';
     let auditAction = 'uploaded_delivered';
-    
+
     if (currentStatus === 'changes_requested') {
       actionMessage = 'New file uploaded after changes were requested';
       auditAction = 'reuploaded_after_changes';
     }
+
+    // Send email notification for delivered file upload asynchronously (don't wait for it)
+    setImmediate(async () => {
+      try {
+        const { notifyDeliveredFileUploaded } = await import('@/lib/email');
+        await notifyDeliveredFileUploaded(presentationId, session.user.user_id);
+      } catch (emailError) {
+        console.error('Error sending delivered file email notification:', emailError);
+        // Email failure doesn't affect the upload
+      }
+    });
     
     // Record in approval history with file_type
     await query(
@@ -158,6 +142,85 @@ export async function POST(request: Request) {
        VALUES ($1, $2, $3, $4)`,
       [session.user.user_id, auditAction, originalPresentationId, 'delivered']
     );
+    
+    // Get detailed presentation data for notification
+    console.log('Fetching detailed presentation data for notifications...');
+    const presentationDetailsResult = await query(
+      `SELECT 
+         p.presentation_id,
+         p.source_file_name,
+         p.salesperson_id,
+         s.username as salesperson_username
+       FROM presentations p
+       JOIN users s ON p.salesperson_id = s.user_id
+       WHERE p.presentation_id = $1`,
+      [originalPresentationId]
+    );
+    
+    if (presentationDetailsResult.rows.length > 0) {
+      const presentationDetails = presentationDetailsResult.rows[0];
+      console.log('Presentation details for notification:', presentationDetails);
+      
+      try {
+        // Get admin and sub-admin user IDs
+        const adminIdsResult = await query(
+          `SELECT user_id FROM users WHERE (role = 'admin' OR role = 'sub_admin') AND is_active = true`,
+          []
+        );
+        
+        const adminIds = adminIdsResult.rows.map(row => row.user_id);
+        const salespersonId = presentationDetails.salesperson_id;
+        
+        // Create a Set to ensure unique user IDs and avoid duplicates
+        const uniqueUserIds = new Set();
+        
+        // Add the salesperson first
+        uniqueUserIds.add(salespersonId);
+        
+        // Add all admin and sub-admin IDs (Set will automatically handle duplicates)
+        adminIds.forEach(id => uniqueUserIds.add(id));
+        
+        // Convert back to array
+        const userIds = Array.from(uniqueUserIds);
+        console.log(`Creating notifications for unique users: ${userIds.join(', ')}`);
+        
+        // Create notification message
+        const fileName = file.name;
+        const message = `A new delivered file "${fileName}" has been uploaded for presentation "${presentationDetails.source_file_name}" by Super Admin`;
+        
+        // Before inserting, check if a duplicate notification already exists
+        for (const userId of userIds) {
+          // Check for existing notifications with same content in the last 5 minutes
+          const existingNotification = await query(
+            `SELECT notification_id FROM notifications 
+             WHERE user_id = $1 AND presentation_id = $2 AND message = $3 
+             AND created_at > NOW() - INTERVAL '5 minutes'`,
+            [userId, originalPresentationId, message]
+          );
+          
+          // Only insert if no duplicate found
+          if (existingNotification.rows.length === 0) {
+            try {
+              await query(
+                `INSERT INTO notifications (user_id, message, notification_type, presentation_id, is_read, created_at)
+                 VALUES ($1, $2, $3, $4, $5, NOW())`,
+                [userId, message, "delivered_file", originalPresentationId, false]
+              );
+              console.log(`Notification created for user ${userId}`);
+            } catch (notifError) {
+              console.error(`Error creating notification for user ${userId}:`, notifError);
+            }
+          } else {
+            console.log(`Skipping duplicate notification for user ${userId}`);
+          }
+        }
+        
+        console.log(`Successfully created ${userIds.length} notifications`);
+      } catch (notifyError) {
+        // Log error but don't fail the overall request
+        console.error('Error creating notifications:', notifyError);
+      }
+    }
 
     return NextResponse.json({
       message: "Delivered file uploaded successfully",

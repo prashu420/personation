@@ -2,8 +2,7 @@ import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { query } from "@/lib/db";
-import { writeFile } from "fs/promises";
-import { join } from "path";
+import { uploadFileToGCS } from "@/lib/cloudStorage";
 
 export async function POST(req: Request) {
   try {
@@ -32,7 +31,11 @@ export async function POST(req: Request) {
     const presentationFileName = `${Date.now()}-${Math.random()
       .toString(36)
       .substring(7)}.${presentationExt}`;
-    const presentationPath = `/uploads/original/${presentationFileName}`;
+
+    // Upload presentation to Google Cloud Storage
+    const presentationBuffer = Buffer.from(await presentation.arrayBuffer());
+    const presentationPath = await uploadFileToGCS(presentationBuffer, presentationFileName, 'original');
+    console.log(`Presentation uploaded to GCS: ${presentationPath}`);
 
     let voiceNotePath = null;
     if (voiceNote) {
@@ -40,22 +43,11 @@ export async function POST(req: Request) {
       const voiceNoteFileName = `${Date.now()}-${Math.random()
         .toString(36)
         .substring(7)}.${voiceNoteExt}`;
-      voiceNotePath = `/voice_notes/${voiceNoteFileName}`;
-    }
 
-    // Save files to disk
-    const presentationBuffer = Buffer.from(await presentation.arrayBuffer());
-    await writeFile(
-      join(process.cwd(), "public", presentationPath),
-      presentationBuffer
-    );
-
-    if (voiceNote) {
+      // Upload voice note to Google Cloud Storage
       const voiceNoteBuffer = Buffer.from(await voiceNote.arrayBuffer());
-      await writeFile(
-        join(process.cwd(), "public", voiceNotePath!),
-        voiceNoteBuffer
-      );
+      voiceNotePath = await uploadFileToGCS(voiceNoteBuffer, voiceNoteFileName, 'voice-notes');
+      console.log(`Voice note uploaded to GCS: ${voiceNotePath}`);
     }
 
     // Save to database

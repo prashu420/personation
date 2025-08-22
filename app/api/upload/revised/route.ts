@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
-import { writeFile, mkdir } from "fs/promises";
-import { join } from "path";
 import { query } from "@/lib/db";
+import { uploadFileToGCS } from "@/lib/cloudStorage";
 
 export async function POST(request: Request) {
   try {
@@ -50,16 +49,14 @@ export async function POST(request: Request) {
 
     const salespersonId = originalResult.rows[0].salesperson_id;
 
-    // Create uploads directory if it doesn't exist
-    const uploadDir = join(process.cwd(), "public", "uploads", "revised");
-    await mkdir(uploadDir, { recursive: true });
-
-    // Save the file
+    // Upload file to Google Cloud Storage
     const bytes = await file.arrayBuffer();
     const buffer = Buffer.from(bytes);
     const fileName = `${Date.now()}-${file.name}`;
-    const filePath = join(uploadDir, fileName);
-    await writeFile(filePath, buffer);
+
+    // Upload to GCS instead of local filesystem
+    const gcsFilePath = await uploadFileToGCS(buffer, fileName, 'revised');
+    console.log(`Revised file uploaded to GCS: ${gcsFilePath}`);
 
     // Insert into database
     const result = await query(
@@ -71,7 +68,7 @@ export async function POST(request: Request) {
       [
         salespersonId, // salesperson_id from original presentation
         file.name,
-        `/uploads/revised/${fileName}`,
+        gcsFilePath, // GCS path instead of local path
         new Date().toISOString().split('T')[0], // current date as expected delivery
         null, // no voice note for revised presentations
         userId, // uploaded_by (super admin)
@@ -87,10 +84,19 @@ export async function POST(request: Request) {
       [userId, "revised", result.rows[0].presentation_id]
     );
 
+    // Send email notification for revised file upload
+    try {
+      const { notifyDeliveredFileUploaded } = await import('@/lib/email');
+      await notifyDeliveredFileUploaded(result.rows[0].presentation_id, userId);
+    } catch (emailError) {
+      console.error('Error sending revised file email notification:', emailError);
+      // Don't fail the upload if email fails
+    }
+
     return NextResponse.json({
       success: true,
       presentationId: result.rows[0].presentation_id,
-      filePath: `/uploads/revised/${fileName}`,
+      filePath: gcsFilePath,
     });
   } catch (error) {
     console.error("Error uploading revised presentation:", error);

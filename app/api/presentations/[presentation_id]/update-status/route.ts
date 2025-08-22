@@ -17,28 +17,69 @@ export async function POST(
     }
 
     const { status } = await request.json();
-    if (!status || !["work_in_progress", "completed"].includes(status)) {
+
+    // Allow super admin to set any valid status
+    const validStatuses = [
+      'pending',
+      'pending_admin_approval',
+      'admin_approved',
+      'work_in_progress',
+      'completed',
+      'revised',
+      'changes_requested',
+      'approved',
+      'delivered',
+      'delivered_via_email'
+    ];
+
+    if (!status || !validStatuses.includes(status)) {
       return NextResponse.json(
-        { error: "Invalid status. Must be 'work_in_progress' or 'completed'" },
+        { error: `Invalid status. Must be one of: ${validStatuses.join(', ')}` },
         { status: 400 }
       );
     }
 
     const presentationId = params.presentation_id;
-    const result = await query(
-      `UPDATE presentations 
-       SET status = $1
-       WHERE presentation_id = $2 
-       RETURNING *`,
-      [status, presentationId]
+
+    // Get current status before updating
+    const currentResult = await query(
+      `SELECT status FROM presentations WHERE presentation_id = $1`,
+      [presentationId]
     );
 
-    if (result.rowCount === 0) {
+    if (currentResult.rowCount === 0) {
       return NextResponse.json(
         { error: "Presentation not found" },
         { status: 404 }
       );
     }
+
+    const oldStatus = currentResult.rows[0].status;
+
+    // Update the status
+    const result = await query(
+      `UPDATE presentations
+       SET status = $1
+       WHERE presentation_id = $2
+       RETURNING *`,
+      [status, presentationId]
+    );
+
+    // Send email notification asynchronously (don't wait for it)
+    setImmediate(async () => {
+      try {
+        const { notifyStatusChanged } = await import('@/lib/email');
+        await notifyStatusChanged(
+          parseInt(presentationId),
+          oldStatus,
+          status,
+          session.user.user_id
+        );
+      } catch (emailError) {
+        console.error('Error sending status change email notification:', emailError);
+        // Email failure doesn't affect the status update
+      }
+    });
 
     return NextResponse.json(result.rows[0]);
   } catch (error) {

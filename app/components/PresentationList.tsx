@@ -4,7 +4,7 @@ import { useState, lazy, Suspense } from "react";
 import type { JSX } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { FiEye, FiMessageCircle, FiClock, FiCheck, FiUpload, FiMoreVertical, FiChevronDown, FiChevronUp } from "react-icons/fi";
+import { FiEye, FiMessageCircle, FiClock, FiCheck, FiUpload, FiMoreVertical, FiChevronDown, FiChevronUp, FiMail } from "react-icons/fi";
 import PresentationComments from "@/app/components/PresentationComments";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/app/components/ui/dropdown-menu";
 
@@ -40,15 +40,23 @@ interface PresentationListProps {
   isSalesperson?: boolean;
   onUploadRevised?: (presentationId: number, file: File) => Promise<void>;
   onApprove?: (presentationId: number) => Promise<void>;
-  onRequestChanges?: (presentationId: number, comment: string) => Promise<void>;
+  onRequestChanges?: (presentationId: number, comment: string | null | undefined) => Promise<void>;
   commentButtonLabel?: string; // New prop for custom comment button label
   isRevisedView?: boolean;
-  onUpdateStatus?: (presentationId: number, status: 'work_in_progress' | 'completed') => Promise<void>;
+  onUpdateStatus?: (presentationId: number, status: string) => Promise<void>;
   onDelete?: (presentationId: number) => Promise<void>;
   onRecordVoiceNote?: (presentationId: number) => void;
+  uploadingFiles?: Set<number>; // New prop for tracking uploading files
 }
 
 const ROWS_PER_PAGE = 15;
+
+// Helper function to extract clean filename by removing timestamp prefix
+const getCleanFileName = (storedFileName: string): string => {
+  // Remove timestamp prefix (format: 1234567890123-filename.ext)
+  const match = storedFileName.match(/^\d+-(.+)$/);
+  return match ? match[1] : storedFileName;
+};
 
 // Helper function to truncate file names for display
 const truncateFileName = (fileName: string | undefined | null, maxLength: number = 20) => {
@@ -73,7 +81,8 @@ export default function PresentationList({
   onUpdateStatus,
   onDelete,
   isRevisedView = false,
-  onRecordVoiceNote
+  onRecordVoiceNote,
+  uploadingFiles = new Set()
 }: PresentationListProps) {
   // State
   const [selectedPresentation, setSelectedPresentation] = useState<Presentation | null>(null);
@@ -198,6 +207,10 @@ export default function PresentationList({
       case 'completed':
       case 'approved':
         return 'bg-green-100 text-green-800';
+      case 'delivered':
+        return 'bg-emerald-100 text-emerald-800';
+      case 'delivered_via_email':
+        return 'bg-purple-100 text-purple-800';
       default:
         return 'bg-gray-100 text-gray-800';
     }
@@ -222,6 +235,10 @@ export default function PresentationList({
         return 'Completed';
       case 'approved':
         return 'Approved';
+      case 'delivered':
+        return 'Delivered';
+      case 'delivered_via_email':
+        return 'Delivered via Email';
       default:
         return status.charAt(0).toUpperCase() + status.slice(1).replace(/_/g, ' ');
     }
@@ -457,7 +474,15 @@ export default function PresentationList({
       }
       
       setIsEditStatusModalOpen(false);
-      window.location.reload(); // Refresh to show updated status
+      // Update the presentation status locally for immediate feedback
+      if (selectedPresentation) {
+        selectedPresentation.status = selectedStatus;
+      }
+      // Trigger a re-render by calling onUpdateStatus if available
+      if (onUpdateStatus && selectedPresentation) {
+        // This will trigger the parent component to refresh the data
+        await onUpdateStatus(selectedPresentation.presentation_id, selectedStatus);
+      }
     } catch (error) {
       console.error('Error updating status:', error);
       alert(`Failed to update status: ${error instanceof Error ? error.message : 'Unknown error'}`);
@@ -466,66 +491,27 @@ export default function PresentationList({
 
   const handleRequestChanges = (presentationId: number) => {
     const presentation = presentations.find(p => p.presentation_id === presentationId);
-    if (presentation) {
-      setSelectedPresentation(presentation); 
-      setIsCommentModalOpen(true);
+    if (presentation && onRequestChanges) {
+      // We just want to show the modal, not submit anything yet
+      // Pass null or undefined, not empty string, to indicate this is just opening the modal
+      onRequestChanges(presentationId, null);
     }
   };
 
-  const submitComment = async (comment: string) => {
-    if (!selectedPresentation || !comment) return;
-
-    try {
-      if (onRequestChanges) {
-        await onRequestChanges(selectedPresentation.presentation_id, comment);
-      } else {
-        console.log('Submitting comment:', { 
-          presentation_id: selectedPresentation.presentation_id, 
-          comment_text: comment 
-        });
-        
-        const response = await fetch(`/api/comments`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ 
-            presentation_id: selectedPresentation.presentation_id, 
-            comment_text: comment,
-            file_type: 'delivered' // Required field from the database schema
-          }),
-        });
-        
-        if (!response.ok) {
-          const errorText = await response.text();
-          throw new Error(`Failed to add comment: ${errorText}`);
-        }
-        
-        // Successful response
-        toast.success('Comment added successfully');
-      }
-      setIsCommentModalOpen(false);
-      setSelectedPresentation(null);
-      
-      // We don't need to reload the page since this component doesn't fetch data
-      // The parent component should handle refreshing data when needed
-      window.location.reload(); // Simple reload to refresh comments
-    } catch (error) {
-      console.error('Error submitting comment:', error);
-      toast.error('Failed to add comment. Please try again.');
-    }
-  };
+  // Remove local comment handling - let parent component handle it
+  // The onRequestChanges callback from the parent will manage all commenting
 
   const handleOpenComments = (presentation: Presentation) => {
-    if (presentation) {
-      setSelectedPresentation(presentation);
-      setIsCommentModalOpen(true);
+    if (presentation && onRequestChanges) {
+      // Let the parent component handle opening comments
+      // Pass null, not empty string, to indicate this is just opening the modal
+      onRequestChanges(presentation.presentation_id, null);
     }
   };
 
   // Helper function to get action menu for a presentation
   const getActionsMenu = (presentation: Presentation) => {
-    const actions: { label: string; icon: JSX.Element; onClick: () => void; className?: string }[] = [];
+    const actions: { label: string; icon: JSX.Element; onClick?: () => void; className?: string; disabled?: boolean }[] = [];
     
     // Check if this is a source-only presentation or has delivered file
     const hasDeliveredFile = !!presentation.delivered_file_name;
@@ -548,14 +534,19 @@ export default function PresentationList({
       // For presentations without a delivered file yet (equivalent to old 'original' type)
       // OR for presentations that had changes requested and need a new file
       if (!hasDeliveredFile || status === 'changes_requested') {
-        const canUpdateStatus = status === 'admin_approved' || status === 'work_in_progress';
+        const canUpdateStatus = isSuperAdmin || status === 'admin_approved' || status === 'work_in_progress';
         
         // Upload Delivered action
         if (onUploadRevised) {
+          const isUploading = uploadingFiles.has(presentation.presentation_id);
           actions.push({
-            label: 'Upload Delivered',
-            icon: <FiUpload className="w-4 h-4" />,
-            onClick: () => {
+            label: isUploading ? 'Uploading...' : 'Upload Delivered',
+            icon: isUploading ? (
+              <div className="w-4 h-4 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
+            ) : (
+              <FiUpload className="w-4 h-4" />
+            ),
+            onClick: isUploading ? undefined : () => {
               const input = document.createElement('input');
               input.type = 'file';
               input.accept = '.ppt,.pptx,.pdf';
@@ -565,27 +556,58 @@ export default function PresentationList({
               };
               input.click();
             },
-            className: 'text-indigo-600'
+            className: isUploading ? 'text-gray-400 cursor-not-allowed' : 'text-indigo-600',
+            disabled: isUploading
           });
         }
         
         // Status update actions for source files
         if (canUpdateStatus && onUpdateStatus) {
-          if (status === 'admin_approved') {
-            actions.push({
-              label: 'Work in Progress',
-              icon: <FiClock className="w-4 h-4" />,
-              onClick: () => onUpdateStatus(presentation.presentation_id, 'work_in_progress'),
-              className: 'text-yellow-600'
-            });
-          }
-          if (status === 'admin_approved' || status === 'work_in_progress') {
-            actions.push({
-              label: 'Complete',
-              icon: <FiCheck className="w-4 h-4" />,
-              onClick: () => onUpdateStatus(presentation.presentation_id, 'completed'),
-              className: 'text-green-600'
-            });
+          // Super admin gets more status options
+          if (isSuperAdmin) {
+            // Quick status change buttons for super admin
+            if (status !== 'work_in_progress') {
+              actions.push({
+                label: 'Work in Progress',
+                icon: <FiClock className="w-4 h-4" />,
+                onClick: () => onUpdateStatus(presentation.presentation_id, 'work_in_progress'),
+                className: 'text-yellow-600'
+              });
+            }
+            if (status !== 'completed') {
+              actions.push({
+                label: 'Complete',
+                icon: <FiCheck className="w-4 h-4" />,
+                onClick: () => onUpdateStatus(presentation.presentation_id, 'completed'),
+                className: 'text-green-600'
+              });
+            }
+            if (status !== 'delivered' && presentation.delivered_file_name) {
+              actions.push({
+                label: 'Mark Delivered',
+                icon: <FiCheck className="w-4 h-4" />,
+                onClick: () => onUpdateStatus(presentation.presentation_id, 'delivered'),
+                className: 'text-blue-600'
+              });
+            }
+          } else {
+            // Regular status updates for non-super admin
+            if (status === 'admin_approved') {
+              actions.push({
+                label: 'Work in Progress',
+                icon: <FiClock className="w-4 h-4" />,
+                onClick: () => onUpdateStatus(presentation.presentation_id, 'work_in_progress'),
+                className: 'text-yellow-600'
+              });
+            }
+            if (status === 'admin_approved' || status === 'work_in_progress') {
+              actions.push({
+                label: 'Complete',
+                icon: <FiCheck className="w-4 h-4" />,
+                onClick: () => onUpdateStatus(presentation.presentation_id, 'completed'),
+                className: 'text-green-600'
+              });
+            }
           }
         }
       }
@@ -594,21 +616,58 @@ export default function PresentationList({
       if (presentation.delivered_file_name && status !== 'approved' && status !== 'changes_requested') {
         // Status update actions for delivered files
         if (onUpdateStatus) {
-          if (status === 'changes_requested' || status === 'admin_approved') {
-            actions.push({
-              label: 'Work in Progress',
-              icon: <FiClock className="w-4 h-4" />,
-              onClick: () => onUpdateStatus(presentation.presentation_id, 'work_in_progress'),
-              className: 'text-yellow-600'
-            });
-          }
-          if (status === 'work_in_progress' || status === 'changes_requested' || status === 'admin_approved') {
-            actions.push({
-              label: 'Complete',
-              icon: <FiCheck className="w-4 h-4" />,
-              onClick: () => onUpdateStatus(presentation.presentation_id, 'completed'),
-              className: 'text-green-600'
-            });
+          if (isSuperAdmin) {
+            // Super admin can change status from any state
+            if (status !== 'work_in_progress') {
+              actions.push({
+                label: 'Work in Progress',
+                icon: <FiClock className="w-4 h-4" />,
+                onClick: () => onUpdateStatus(presentation.presentation_id, 'work_in_progress'),
+                className: 'text-yellow-600'
+              });
+            }
+            if (status !== 'completed') {
+              actions.push({
+                label: 'Complete',
+                icon: <FiCheck className="w-4 h-4" />,
+                onClick: () => onUpdateStatus(presentation.presentation_id, 'completed'),
+                className: 'text-green-600'
+              });
+            }
+            if (status !== 'delivered') {
+              actions.push({
+                label: 'Mark Delivered',
+                icon: <FiCheck className="w-4 h-4" />,
+                onClick: () => onUpdateStatus(presentation.presentation_id, 'delivered'),
+                className: 'text-blue-600'
+              });
+            }
+            if (status !== 'delivered_via_email') {
+              actions.push({
+                label: 'Mark Delivered via Email',
+                icon: <FiMail className="w-4 h-4" />,
+                onClick: () => onUpdateStatus(presentation.presentation_id, 'delivered_via_email'),
+                className: 'text-purple-600'
+              });
+            }
+          } else {
+            // Regular status updates for non-super admin
+            if (status === 'changes_requested' || status === 'admin_approved') {
+              actions.push({
+                label: 'Work in Progress',
+                icon: <FiClock className="w-4 h-4" />,
+                onClick: () => onUpdateStatus(presentation.presentation_id, 'work_in_progress'),
+                className: 'text-yellow-600'
+              });
+            }
+            if (status === 'work_in_progress' || status === 'changes_requested' || status === 'admin_approved') {
+              actions.push({
+                label: 'Complete',
+                icon: <FiCheck className="w-4 h-4" />,
+                onClick: () => onUpdateStatus(presentation.presentation_id, 'completed'),
+                className: 'text-green-600'
+              });
+            }
           }
         }
         
@@ -641,10 +700,15 @@ export default function PresentationList({
         
         // Upload Revised action
         if (onUploadRevised) {
+          const isUploading = uploadingFiles.has(presentation.presentation_id);
           actions.push({
-            label: 'Upload Delivered',
-            icon: <FiUpload className="w-4 h-4" />,
-            onClick: () => {
+            label: isUploading ? 'Uploading...' : 'Upload Delivered',
+            icon: isUploading ? (
+              <div className="w-4 h-4 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
+            ) : (
+              <FiUpload className="w-4 h-4" />
+            ),
+            onClick: isUploading ? undefined : () => {
               const input = document.createElement('input');
               input.type = 'file';
               input.accept = '.ppt,.pptx,.pdf';
@@ -654,17 +718,18 @@ export default function PresentationList({
               };
               input.click();
             },
-            className: 'text-indigo-600'
+            className: isUploading ? 'text-gray-400 cursor-not-allowed' : 'text-indigo-600',
+            disabled: isUploading
           });
         }
       }
 
       // Actions for presentations with a delivered file
       if (presentation.delivered_file_name && status !== 'approved') {
-        // Final Approve action for delivered files
+        // Archive action for delivered files
         if (onApprove && (status === 'delivered' || status === 'pending_admin_approval')) {
           actions.push({
-            label: 'Final Approve',
+            label: 'Archive',
             icon: <FiCheck className="w-4 h-4" />,
             onClick: () => onApprove(presentation.presentation_id),
             className: 'text-green-600'
@@ -728,10 +793,10 @@ export default function PresentationList({
       
       // Actions for presentations with a delivered file
       if (presentation.delivered_file_name && status !== 'approved') {
-        // Final Approve action for delivered files
+        // Archive action for delivered files
         if (onApprove && (status === 'delivered' || status === 'pending_admin_approval')) {
           actions.push({
-            label: 'Final Approve',
+            label: 'Archive',
             icon: <FiCheck className="w-4 h-4" />,
             onClick: () => onApprove(presentation.presentation_id),
             className: 'text-green-600'
@@ -763,8 +828,9 @@ export default function PresentationList({
           {actions.map((action, index) => (
             <DropdownMenuItem
               key={index}
-              onClick={action.onClick}
+              onClick={action.disabled ? undefined : action.onClick}
               className={action.className}
+              disabled={action.disabled}
             >
               <span className="mr-2">{action.icon}</span>
               {action.label}
@@ -781,16 +847,16 @@ export default function PresentationList({
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50">
             <tr>
-              <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">#</th>
+              <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">#</th>
               {showUserInfo && (
-                <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Salesperson
+                <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                  Name
                 </th>
               )}
-              <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                 End Client
               </th>
-              <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+              <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                 <button 
                   onClick={() => toggleSort('alphabetical')} 
                   className="flex items-center gap-1 hover:text-blue-600 transition-colors w-full"
@@ -805,7 +871,7 @@ export default function PresentationList({
                   </span>
                 </button>
               </th>
-              <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Delivered File</th>
+              <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Delivered File</th>
               <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                 <button 
                   onClick={() => toggleSort('expected_date')} 
@@ -821,16 +887,16 @@ export default function PresentationList({
                   </span>
                 </button>
               </th>
-              <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
-              <th className="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
+              <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
+              <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Actions</th>
             </tr>
           </thead>
           <tbody className="bg-white divide-y divide-gray-100">
             {getSortedAndPaginatedPresentations().map((presentation, index) => (
               <tr key={presentation.presentation_id || presentation.id} className="hover:bg-gray-50">
-                <td className="px-3 py-2 whitespace-nowrap text-sm text-gray-500">{index + 1}</td>
+                <td className="px-3 py-4 whitespace-nowrap text-sm text-gray-500">{index + 1}</td>
                 {showUserInfo && (
-                  <td className="px-3 py-2 whitespace-nowrap">
+                  <td className="px-3 py-4 whitespace-nowrap">
                     <div className="text-sm text-gray-900">{presentation.salesperson?.username}</div>
                     <div className="text-sm text-gray-500">{presentation.salesperson?.department}</div>
                     {presentation.salesperson?.region && (
@@ -838,22 +904,22 @@ export default function PresentationList({
                     )}
                   </td>
                 )}
-                <td className="px-3 py-2 whitespace-nowrap">
-                  <div className="text-sm text-gray-900 font-medium max-w-[150px] overflow-hidden text-ellipsis" title={presentation.end_client || 'Not specified'}>
+                <td className="px-3 py-4">
+                  <div className="text-sm text-gray-900 font-medium max-w-[120px] break-words" title={presentation.end_client || 'Not specified'}>
                     {presentation.end_client || <span className="text-gray-400 italic">Not specified</span>}
                   </div>
                 </td>
-                <td className="px-3 py-2 whitespace-nowrap text-sm text-gray-900">
-                  <div className="max-w-[150px] overflow-hidden text-ellipsis" title={presentation.source_file_name || presentation.file_name || 'No source file'}>
-                    {presentation.source_file_name || presentation.file_name ? 
-                      truncateFileName(presentation.source_file_name || presentation.file_name) : 
+                <td className="px-3 py-4 text-sm text-gray-900">
+                  <div className="max-w-[250px] break-words" title={presentation.source_file_name || presentation.file_name || 'No source file'}>
+                    {presentation.source_file_name || presentation.file_name ?
+                      getCleanFileName((presentation.source_file_name || presentation.file_name) || '') :
                       <span className="text-gray-400 italic">No source file</span>}
                   </div>
                 </td>
-                <td className="px-3 py-2 whitespace-nowrap text-sm text-gray-900">
+                <td className="px-3 py-4 text-sm text-gray-900">
                   {presentation.delivered_file_name ? (
-                    <div className="max-w-[150px] overflow-hidden text-ellipsis text-blue-600" title={presentation.delivered_file_name}>
-                      {truncateFileName(presentation.delivered_file_name)}
+                    <div className="max-w-[250px] break-words text-blue-600" title={presentation.delivered_file_name}>
+                      {getCleanFileName(presentation.delivered_file_name || '')}
                     </div>
                   ) : (
                     <span className="text-gray-400 italic">Not delivered yet</span>
@@ -873,12 +939,30 @@ export default function PresentationList({
                     )}
                   </div>
                 </td>
-                <td className="px-3 py-2 whitespace-nowrap">
-                  <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusColor(presentation.status || 'pending')}`}>
-                    {getStatusLabel(presentation.status || 'pending')}
-                  </span>
+                <td className="px-3 py-4 whitespace-nowrap">
+                  {isSuperAdmin && onUpdateStatus ? (
+                    <select
+                      value={presentation.status || 'pending'}
+                      onChange={(e) => onUpdateStatus(presentation.presentation_id, e.target.value)}
+                      className={`px-2 text-xs leading-5 font-semibold rounded-full border-0 ${getStatusColor(presentation.status || 'pending')} cursor-pointer hover:opacity-80`}
+                      style={{ backgroundColor: 'transparent' }}
+                    >
+                      <option value="pending_admin_approval">Pending Admin</option>
+                      <option value="admin_approved">Admin Approved</option>
+                      <option value="work_in_progress">Work in Progress</option>
+                      <option value="completed">Completed</option>
+                      <option value="delivered">Delivered</option>
+                      <option value="delivered_via_email">Delivered via Email</option>
+                      <option value="changes_requested">Changes Requested</option>
+                      <option value="approved">Approved</option>
+                    </select>
+                  ) : (
+                    <span className={`px-2 inline-flex text-xs leading-5 font-semibold rounded-full ${getStatusColor(presentation.status || 'pending')}`}>
+                      {getStatusLabel(presentation.status || 'pending')}
+                    </span>
+                  )}
                 </td>
-                <td className="px-2 py-1 whitespace-nowrap text-sm text-gray-500">
+                <td className="px-2 py-4 whitespace-nowrap text-sm text-gray-500">
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => handleEditClick(presentation)}
@@ -1006,16 +1090,7 @@ export default function PresentationList({
         )}
       </div>
 
-      {isCommentModalOpen && selectedPresentation && (
-        <PresentationComments
-          presentation={selectedPresentation}
-          onClose={() => {
-            setIsCommentModalOpen(false);
-            setSelectedPresentation(null);
-          }}
-          onAddComment={submitComment}
-        />
-      )}
+      {/* Comment modal removed from here - parent component will handle comments */}
 
       {/* Delete Confirmation Modal */}
       {isDeleteConfirmOpen && selectedPresentation && (
@@ -1036,9 +1111,9 @@ export default function PresentationList({
             <p className="text-gray-600 mb-6">Are you sure you want to delete this presentation? This action cannot be undone.</p>
             
             <div className="flex flex-col space-y-2">
-              <p className="font-medium">Source File: <span className="font-normal">{selectedPresentation.source_file_name || selectedPresentation.file_name || 'No file name'}</span></p>
+              <p className="font-medium">Source File: <span className="font-normal">{getCleanFileName((selectedPresentation.source_file_name || selectedPresentation.file_name) || 'No file name')}</span></p>
               {selectedPresentation.delivered_file_name && (
-                <p className="font-medium">Delivered File: <span className="font-normal">{selectedPresentation.delivered_file_name}</span></p>
+                <p className="font-medium">Delivered File: <span className="font-normal">{getCleanFileName(selectedPresentation.delivered_file_name || '')}</span></p>
               )}
             </div>
             
@@ -1083,7 +1158,7 @@ export default function PresentationList({
               <label className="block text-sm font-medium text-gray-700 mb-2">
                 Presentation
               </label>
-              <p className="text-gray-900">{selectedPresentation.source_file_name || selectedPresentation.file_name || 'No file name'}</p>
+              <p className="text-gray-900">{getCleanFileName((selectedPresentation.source_file_name || selectedPresentation.file_name) || 'No file name')}</p>
             </div>
             
             <div className="mb-4">
@@ -1108,6 +1183,9 @@ export default function PresentationList({
                 <option value="work_in_progress">Work in Progress</option>
                 <option value="completed">Completed</option>
                 <option value="delivered">Delivered</option>
+                {isSuperAdmin && (
+                  <option value="delivered_via_email">Delivered via Email</option>
+                )}
                 <option value="changes_requested">Changes Requested</option>
                 <option value="approved">Approved</option>
               </select>
@@ -1246,9 +1324,9 @@ export default function PresentationList({
                 </div>
                 
                 {selectedPresentation.comments && selectedPresentation.comments.length > 0 ? (
-                  <div className="space-y-3 max-h-40 overflow-y-auto">
+                  <div className="space-y-3 max-h-60 overflow-y-auto">
                     {selectedPresentation.comments.map((comment, index) => (
-                      <div key={index} className="bg-gray-50 p-3 rounded-md">
+                      <div key={index} className="bg-gray-50 p-4 rounded-md">
                         <div className="flex justify-between items-start">
                           <p className="text-xs text-gray-500">{comment.username || 'User'} · {new Date(comment.created_at).toLocaleString()}</p>
                         </div>

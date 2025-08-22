@@ -9,6 +9,25 @@ const inter = Inter({ subsets: ["latin"] });
 export const metadata: Metadata = {
   title: "Presentation System",
   description: "A system for managing sales presentations",
+  icons: {
+    icon: [
+      {
+        url: '/assets/logos/aissyst_logo.png',
+        sizes: '32x32',
+        type: 'image/png',
+      },
+      {
+        url: '/assets/logos/aissyst_logo.png',
+        sizes: '16x16',
+        type: 'image/png',
+      },
+    ],
+    apple: {
+      url: '/assets/logos/aissyst_logo.png',
+      sizes: '180x180',
+      type: 'image/png',
+    },
+  },
 };
 
 export default function RootLayout({
@@ -18,6 +37,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
+      <head>
+        <link rel="icon" href="/assets/logos/aissyst_logo.png" type="image/png" />
+        <link rel="shortcut icon" href="/assets/logos/aissyst_logo.png" type="image/png" />
+      </head>
       <body className={inter.className}>
         <Providers>
           <main className="min-h-screen bg-gray-50">

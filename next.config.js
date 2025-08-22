@@ -15,16 +15,38 @@ const nextConfig = {
     largePageDataBytes: 128 * 1000 * 1000, // 128MB
     urlImports: ['https://**'],
   },
-  // Ensure uploads and voice notes are properly served
+  // Serve files from Google Cloud Storage using dynamic route
   async rewrites() {
     return [
+      // Handle direct GCS paths (new format)
       {
-        source: '/uploads/:path*',
-        destination: '/api/serve-file?filePath=/uploads/:path*',
+        source: '/original/:path*',
+        destination: '/api/file/original/:path*',
+      },
+      {
+        source: '/revised/:path*',
+        destination: '/api/file/revised/:path*',
+      },
+      {
+        source: '/voice-notes/:path*',
+        destination: '/api/file/voice-notes/:path*',
+      },
+      // Handle legacy paths for backward compatibility
+      {
+        source: '/uploads/original/:path*',
+        destination: '/api/file/original/:path*',
+      },
+      {
+        source: '/uploads/revised/:path*',
+        destination: '/api/file/revised/:path*',
+      },
+      {
+        source: '/uploads/voice-notes/:path*',
+        destination: '/api/file/voice-notes/:path*',
       },
       {
         source: '/voice_notes/:path*',
-        destination: '/api/serve-file?filePath=/voice_notes/:path*',
+        destination: '/api/file/voice-notes/:path*',
       },
     ];
   },

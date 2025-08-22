@@ -87,11 +87,12 @@ export default function ResetPasswordForm({ token }: ResetPasswordFormProps) {
         <CardHeader>
           <div className="flex flex-col items-center">
             <Image
-              src="/assets/logos/aissyst_logo.png"
-              alt="Alssyst Logo"
-              width={200}
-              height={70}
-              className="w-auto h-16 mb-4"
+              src="/assets/logos/image.png"
+              alt="Madison Logic Logo"
+              width={140}
+              height={35}
+              className="w-auto h-8 mb-4"
+              quality={100}
             />
             <CardTitle>Password Reset Successful</CardTitle>
           </div>
@@ -110,11 +111,12 @@ export default function ResetPasswordForm({ token }: ResetPasswordFormProps) {
       <CardHeader>
         <div className="flex flex-col items-center">
           <Image
-            src="/assets/logos/aissyst_logo.png"
-            alt="Alssyst Logo"
-            width={200}
-            height={70}
-            className="w-auto h-16 mb-4"
+            src="/assets/logos/image.png"
+            alt="Madison Logic Logo"
+            width={140}
+            height={35}
+            className="w-auto h-8 mb-4"
+            quality={100}
           />
           <CardTitle>Set New Password</CardTitle>
         </div>

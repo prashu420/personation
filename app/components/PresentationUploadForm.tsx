@@ -2,6 +2,7 @@
 
 import { useState, useEffect, ChangeEvent, useRef } from "react";
 import { useSession } from "next-auth/react";
+import { toast } from "sonner";
 
 interface PresentationUploadFormProps {
   onSubmit: (formData: FormData) => Promise<void>;
@@ -9,6 +10,9 @@ interface PresentationUploadFormProps {
   error: string | null;
   isSuperAdmin?: boolean;
   originalPresentationId?: number;
+  onUploadStart?: () => void;
+  onUploadComplete?: () => void;
+  onUploadError?: (error: string) => void;
 }
 
 export default function PresentationUploadForm({
@@ -17,6 +21,9 @@ export default function PresentationUploadForm({
   error,
   isSuperAdmin = false,
   originalPresentationId,
+  onUploadStart,
+  onUploadComplete,
+  onUploadError,
 }: PresentationUploadFormProps) {
   const { data: session } = useSession();
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -25,8 +32,27 @@ export default function PresentationUploadForm({
   const [expectedDeliveryTime, setExpectedDeliveryTime] = useState("");
   const [notes, setNotes] = useState("");
   const [endClient, setEndClient] = useState("");
+  const [isNewClient, setIsNewClient] = useState(false);
   const [selectedTimezone, setSelectedTimezone] = useState("");
   const [formErrors, setFormErrors] = useState<{[key: string]: string}>({});
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+  const [uploadMethod, setUploadMethod] = useState<'direct' | 'server'>('direct'); // Default to direct upload
+  const [isDirectUploading, setIsDirectUploading] = useState<boolean>(false);
+
+  // Predefined client list (in alphabetical order)
+  const predefinedClients = [
+    "Adobe",
+    "Concentrix",
+    "Dynatrace",
+    "Google",
+    "HP",
+    "Salesforce",
+    "Servicenow",
+    "Stripe",
+    "T-Mobile",
+    "Visa",
+    "Zoom"
+  ];
   
   // Ref for the date and time input elements
   const dateInputRef = useRef<HTMLInputElement>(null);
@@ -41,14 +67,7 @@ export default function PresentationUploadForm({
     { value: 'America/Los_Angeles', label: 'US Pacific (PDT, -7:00) - America/Los_Angeles' },
     { value: 'Europe/London', label: 'UK (GMT/BST) - Europe/London' },
     { value: 'Europe/Berlin', label: 'Central Europe (CET/CEST) - Europe/Berlin' },
-    { value: 'Africa/Johannesburg', label: 'South Africa (SAST, +2:00) - Africa/Johannesburg' },
-    { value: 'Africa/Nairobi', label: 'East Africa (EAT, +3:00) - Africa/Nairobi' },
-    { value: 'Europe/Moscow', label: 'Moscow (MSK, +3:00) - Europe/Moscow' },
     { value: 'Asia/Singapore', label: 'Singapore (SGT, +8:00) - Asia/Singapore' },
-    { value: 'Asia/Shanghai', label: 'China (CST, +8:00) - Asia/Shanghai' },
-    { value: 'Asia/Tokyo', label: 'Japan (JST, +9:00) - Asia/Tokyo' },
-    { value: 'Australia/Sydney', label: 'Australia Eastern (AEST/AEDT) - Australia/Sydney' },
-    { value: 'Pacific/Auckland', label: 'New Zealand (NZST/NZDT) - Pacific/Auckland' },
     // Add more as needed, ensuring 'value' is a valid IANA timezone name
   ];
   
@@ -75,6 +94,7 @@ export default function PresentationUploadForm({
     setExpectedDeliveryTime('');
     setNotes('');
     setEndClient('');
+    setIsNewClient(false);
     // If using a callback from parent to close the form
     // This would typically be passed in from parent component
   };
@@ -99,16 +119,104 @@ export default function PresentationUploadForm({
     }
     
     if (!endClient) {
-      newErrors.endClient = 'Please enter the end client';
+      newErrors.endClient = 'End client is required';
+    } else if (!isNewClient && !predefinedClients.some(client => client.toLowerCase().startsWith(endClient.toLowerCase()))) {
+      newErrors.endClient = 'Please select a client from the list or check "New Client"';
     }
     
     setFormErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
+  // Direct upload to GCS function
+  const uploadDirectToGCS = async (file: File, metadata: any) => {
+    try {
+      setIsDirectUploading(true);
+      setUploadProgress(10);
+      onUploadStart?.(); // Notify parent that upload started
+
+      toast.loading("Starting upload...", { id: "upload-toast" });
+
+      // Step 1: Get signed URL
+      console.log('[DIRECT-UPLOAD] Getting signed URL for:', file.name);
+      const signedUrlResponse = await fetch('/api/get-signed-url', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fileName: file.name,
+          fileType: file.type,
+          fileSize: file.size,
+          folder: 'original'
+        })
+      });
+
+      if (!signedUrlResponse.ok) {
+        throw new Error('Failed to get signed URL');
+      }
+
+      const { signedUrl, filePath, originalFileName } = await signedUrlResponse.json();
+      setUploadProgress(30);
+
+      toast.loading("Uploading to cloud storage...", { id: "upload-toast" });
+
+      // Step 2: Upload directly to GCS
+      console.log('[DIRECT-UPLOAD] Uploading to GCS:', filePath);
+      const uploadResponse = await fetch(signedUrl, {
+        method: 'PUT',
+        body: file,
+        headers: {
+          'Content-Type': file.type,
+        },
+      });
+
+      if (!uploadResponse.ok) {
+        throw new Error('Failed to upload to GCS');
+      }
+      setUploadProgress(70);
+
+      // Step 3: Save metadata to database
+      console.log('[DIRECT-UPLOAD] Saving metadata to database');
+      toast.loading("Saving presentation details...", { id: "upload-toast" });
+      const metadataResponse = await fetch('/api/presentations/metadata', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filePath,
+          originalFileName,
+          ...metadata
+        })
+      });
+
+      if (!metadataResponse.ok) {
+        throw new Error('Failed to save metadata');
+      }
+
+      setUploadProgress(100);
+      console.log('[DIRECT-UPLOAD] Upload completed successfully');
+
+      // Success notification
+      toast.success("Presentation uploaded successfully!", { id: "upload-toast" });
+      onUploadComplete?.(); // Notify parent that upload completed
+
+      return await metadataResponse.json();
+    } catch (error) {
+      console.error('[DIRECT-UPLOAD] Error:', error);
+
+      // Error notification
+      const errorMessage = error instanceof Error ? error.message : 'Upload failed';
+      toast.error(`Upload failed: ${errorMessage}`, { id: "upload-toast" });
+      onUploadError?.(errorMessage); // Notify parent of error
+
+      throw error;
+    } finally {
+      setIsDirectUploading(false);
+      setUploadProgress(0);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault(); // Always prevent default to ensure our validation runs
-    
+
     // Log current component state
     const formState = {
       selectedFile: selectedFile ? selectedFile.name : 'none',
@@ -118,18 +226,18 @@ export default function PresentationUploadForm({
       endClient,
       selectedTimezone
     };
-    
+
     console.log('Form submission started with state:', formState);
-    
+
     // Always run validation and update error messages
     const isValid = validateForm();
-    
+
     // If validation fails, don't proceed
     if (!isValid) {
       console.error('Form validation failed:', formErrors);
       return;
     }
-    
+
     // Validate timezone is selected
     if (!selectedTimezone) {
       console.error('No timezone selected');
@@ -162,8 +270,25 @@ export default function PresentationUploadForm({
         throw new Error('No timezone selected and no default available!');
       }
 
-      // Create form data and append all fields
-      const formData = new FormData();
+      // Determine upload method based on file size
+      const fileSizeLimit = 30 * 1024 * 1024; // 30MB
+      const useDirectUpload = selectedFile && selectedFile.size > fileSizeLimit;
+
+      console.log(`[UPLOAD-METHOD] File size: ${selectedFile?.size}, Using ${useDirectUpload ? 'direct' : 'server'} upload`);
+
+      if (useDirectUpload && selectedFile) {
+        // Use direct GCS upload for large files
+        const metadata = {
+          expectedDeliveryDate: localDateTimeString,
+          timezone: ianaTimezoneName,
+          notes,
+          endClient
+        };
+
+        await uploadDirectToGCS(selectedFile, metadata);
+      } else {
+        // Use existing server upload for smaller files
+        const formData = new FormData();
       
       // Log all values before appending
       console.log('--- Values to be sent ---');
@@ -238,21 +363,22 @@ export default function PresentationUploadForm({
         console.warn("CLIENT WARN: 'notes' field is NOT in FormData. Current state value for notes was:", notes);
       }
 
-      // Determine API endpoint based on role - aligning with potential admin-specific route
-      // The session object should be available in this component's scope if using useSession()
-      const apiEndpoint = session?.user?.role === 'admin' || session?.user?.role === 'sub_admin' ? '/api/presentations/admin' : '/api/presentations';
+      // All roles use the same presentations endpoint
+      const apiEndpoint = '/api/presentations';
       console.log(`Frontend handleSubmit: Submitting to API endpoint: ${apiEndpoint}`);
 
-      // Submit the form
-      await onSubmit(formData);
-      
-      // Reset form on success
+        // Submit the form using existing server upload
+        await onSubmit(formData);
+      }
+
+      // Reset form on success (for both upload methods)
       setSelectedFile(null);
       setSelectedFileName('');
       setExpectedDeliveryDate('');
       setExpectedDeliveryTime('');
       setNotes('');
       setEndClient('');
+      setUploadProgress(0);
     } catch (error) {
       console.error('Error during form submission:', error);
       // You might want to show an error message to the user here
@@ -413,20 +539,57 @@ export default function PresentationUploadForm({
             <span className={`font-semibold ${formErrors.endClient ? 'text-red-500' : 'text-blue-600'}`}>End Client</span>
             <span className="text-red-500">*</span>
           </label>
-          <input
-            type="text"
-            value={endClient}
-            onChange={(e) => {
-              setEndClient(e.target.value);
-              if (e.target.value) {
-                setFormErrors({...formErrors, endClient: ''});
-              }
-            }}
-            className={`block w-full px-4 py-3 border-2 ${formErrors.endClient ? 'border-red-500' : 'border-blue-300'} rounded-md shadow-sm focus:border-blue-500 focus:ring-blue-500 text-base`}
-            placeholder="Enter end client name"
-            required
-            style={{ display: 'block', visibility: 'visible' }}
-          />
+          
+          <div className="relative">
+            <input
+              type="text"
+              value={endClient}
+              onChange={(e) => {
+                setEndClient(e.target.value);
+                if (e.target.value) {
+                  setFormErrors({...formErrors, endClient: ''});
+                }
+              }}
+              className={`block w-full px-4 py-3 border-2 ${formErrors.endClient ? 'border-red-500' : 'border-blue-300'} rounded-md shadow-sm focus:border-blue-500 focus:ring-blue-500 text-base`}
+              placeholder={isNewClient ? "Enter new client name" : "Type to search clients..."}
+              required
+              list="client-suggestions"
+            />
+            {!isNewClient && endClient && !predefinedClients.some(client => 
+              client.toLowerCase().startsWith(endClient.toLowerCase())) && (
+              <p className="text-red-500 text-xs mt-1">Custom client not allowed. Please select from the list or check "New Client"</p>
+            )}
+            {!isNewClient && (
+              <datalist id="client-suggestions">
+                {predefinedClients
+                  .filter(client => client.toLowerCase().includes(endClient.toLowerCase()))
+                  .map((client) => (
+                  <option key={client} value={client} />
+                ))}
+              </datalist>
+            )}
+          </div>
+          
+          <div className="mt-3">
+            <label className="inline-flex items-center">
+              <input
+                type="checkbox"
+                checked={isNewClient}
+                onChange={(e) => {
+                  setIsNewClient(e.target.checked);
+                  if (e.target.checked) {
+                    setEndClient('New Client');
+                  } else {
+                    setEndClient('');
+                  }
+                  setFormErrors({...formErrors, endClient: ''});
+                }}
+                className="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
+              />
+              <span className="ml-2 text-sm text-gray-600">New Client</span>
+            </label>
+          </div>
+          
           {formErrors.endClient && <p className="text-red-500 text-xs mt-1">{formErrors.endClient}</p>}
         </div>
 
@@ -442,24 +605,44 @@ export default function PresentationUploadForm({
             placeholder="Add any notes or instructions here..."
           />
         </div>
-        
 
+        {/* Upload Progress Bar */}
+        {(isUploading || isDirectUploading) && uploadProgress > 0 && (
+          <div className="mt-4">
+            <div className="flex justify-between text-sm text-gray-600 mb-1">
+              <span>Upload Progress</span>
+              <span>{uploadProgress}%</span>
+            </div>
+            <div className="w-full bg-gray-200 rounded-full h-2">
+              <div
+                className="bg-blue-600 h-2 rounded-full transition-all duration-300"
+                style={{ width: `${uploadProgress}%` }}
+              ></div>
+            </div>
+          </div>
+        )}
 
       <div className="mt-8 flex justify-center gap-4">
         <button
           type="button"
           onClick={handleCancelUpload}
           className="px-6 py-2 bg-gray-300 hover:bg-gray-400 rounded-md text-gray-800 font-medium"
-          disabled={isUploading}
+          disabled={isUploading || isDirectUploading}
         >
           Cancel
         </button>
         <button
           type="submit"
           className="px-6 py-2 bg-blue-600 hover:bg-blue-700 rounded-md text-white font-medium"
-          disabled={isUploading}
+          disabled={isUploading || isDirectUploading}
         >
-          {isUploading ? "Uploading..." : "Upload Presentation"}
+          {(isUploading || isDirectUploading) ? (
+            uploadProgress > 0 ? `Uploading... ${uploadProgress}%` : "Uploading..."
+          ) : (
+            selectedFile && selectedFile.size > 30 * 1024 * 1024
+              ? "Upload Presentation (Direct)"
+              : "Upload Presentation"
+          )}
         </button>
       </div>
     </form>

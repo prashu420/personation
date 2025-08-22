@@ -1,10 +1,11 @@
 "use client";
 
-import { ReactNode } from "react";
+import { ReactNode, useEffect } from "react";
 import { useSession, signOut } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import Image from "next/image";
+import NotificationBell from "./Notifications/NotificationBell";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -20,6 +21,15 @@ export default function DashboardLayout({ children, role }: DashboardLayoutProps
     router.push("/auth/signin");
   };
 
+  // Handle redirects in useEffect to avoid setState during render
+  useEffect(() => {
+    if (status === "unauthenticated") {
+      router.push("/auth/signin");
+    } else if (session?.user?.role !== role && status === "authenticated") {
+      router.push("/");
+    }
+  }, [status, session?.user?.role, role, router]);
+
   if (status === "loading") {
     return (
       <div className="flex items-center justify-center min-h-screen">
@@ -28,13 +38,7 @@ export default function DashboardLayout({ children, role }: DashboardLayoutProps
     );
   }
 
-  if (status === "unauthenticated") {
-    router.push("/auth/signin");
-    return null;
-  }
-
-  if (session?.user?.role !== role) {
-    router.push("/");
+  if (status === "unauthenticated" || (session?.user?.role !== role && status === "authenticated")) {
     return null;
   }
 
@@ -43,12 +47,13 @@ export default function DashboardLayout({ children, role }: DashboardLayoutProps
       {/* Navigation Bar */}
       <nav className="bg-white shadow-md shrink-0">
         <div className="w-full px-4">
-          <div className="flex justify-between items-center h-16">
+          <div className="relative flex justify-between items-center h-16">
+            {/* Left side - AISSYST logo and Dashboard link */}
             <div className="flex items-center gap-8">
               <div className="flex items-center gap-3">
                 <Image
                   src="/assets/logos/aissyst_logo.png"
-                  alt="Alssyst Logo"
+                  alt="Aissyst Logo"
                   width={150}
                   height={50}
                   className="h-10 w-auto"
@@ -68,6 +73,19 @@ export default function DashboardLayout({ children, role }: DashboardLayoutProps
                 </Link>
               </div>
             </div>
+
+            {/* Center - MADISON LOGIC logo */}
+            <div className="absolute left-1/2 transform -translate-x-1/2">
+              <Image
+                src="/assets/logos/image.png"
+                alt="Madison Logic Logo"
+                width={100}
+                height={25}
+                className="h-6 w-auto"
+                quality={100}
+                priority
+              />
+            </div>
             
             <div className="flex items-center gap-6">
               <div className="flex items-center gap-2 text-sm">
@@ -80,6 +98,12 @@ export default function DashboardLayout({ children, role }: DashboardLayoutProps
                   </span>
                 )}
               </div>
+              
+              {/* Show notification bell for all roles except super_admin */}
+              {role !== "super_admin" && (
+                <NotificationBell />
+              )}
+              
               <button
                 onClick={handleSignOut}
                 className="inline-flex items-center px-4 py-2 text-sm font-medium text-white bg-[#f5a623] hover:bg-[#d48c1c] rounded-md transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#f5a623]"
